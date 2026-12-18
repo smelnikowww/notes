@@ -511,21 +511,28 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               ),
               IconButton(
-                tooltip: 'Проверить изменения в облаке',
+                tooltip: 'Зафиксировать состояние',
                 icon: controller.busy
                     ? const SizedBox(
                         width: 20,
                         height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : Icon(_syncIcon()),
+                    : const Icon(Icons.cloud_upload_outlined),
                 onPressed: controller.busy
                     ? null
-                    : () => controller.checkRemote(),
+                    : () => controller.commitAndPush(),
+              ),
+              IconButton(
+                tooltip: 'Стянуть состояние',
+                icon: const Icon(Icons.cloud_download_outlined),
+                onPressed: controller.busy ? null : () => controller.pull(),
               ),
               PopupMenuButton<String>(
                 onSelected: (value) {
                   switch (value) {
+                    case 'check':
+                      controller.checkRemote();
                     case 'settings':
                       _openSettings();
                     case 'backup':
@@ -537,6 +544,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   }
                 },
                 itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: 'check',
+                    child: Text('Проверить облако'),
+                  ),
                   PopupMenuItem(value: 'settings', child: Text('Настройки')),
                   PopupMenuItem(
                     value: 'backup',
@@ -751,23 +762,5 @@ class _HomeScreenState extends State<HomeScreen> {
       return trimmed;
     }
     return '${trimmed.substring(0, 70)}…';
-  }
-
-  IconData _syncIcon() {
-    final snapshot = controller.remoteSnapshot;
-    if (snapshot == null) {
-      return Icons.cloud_outlined;
-    }
-    if (snapshot.needsConflict) {
-      return Icons.cloud_off_outlined;
-    }
-    if (snapshot.canPullCleanly) {
-      return Icons.cloud_download_outlined;
-    }
-    if (snapshot.relation == SyncRelation.localAhead ||
-        controller.settings.localDirty) {
-      return Icons.cloud_upload_outlined;
-    }
-    return Icons.cloud_done_outlined;
   }
 }
