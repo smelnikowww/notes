@@ -668,6 +668,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> setShowLineNumbers(bool value) async {
+    settings.showLineNumbers = value;
+    await service.settingsStore.save();
+    notifyListeners();
+  }
+
   Future<void> updatePin({required String newPin, String? keyBase64}) async {
     await pinService.setPin(newPin, keyBase64: keyBase64);
     notifyListeners();

@@ -25,6 +25,7 @@ class LocalSettings {
     this.secretsPersisted = true,
     this.lastSyncAt,
     this.lastBackupAt,
+    this.showLineNumbers = false,
   });
 
   bool initialized;
@@ -39,6 +40,7 @@ class LocalSettings {
   bool secretsPersisted;
   DateTime? lastSyncAt;
   DateTime? lastBackupAt;
+  bool showLineNumbers;
 
   Map<String, dynamic> toJson() => {
     'schemaVersion': 1,
@@ -54,6 +56,7 @@ class LocalSettings {
     'secretsPersisted': secretsPersisted,
     'lastSyncAt': lastSyncAt?.toUtc().toIso8601String(),
     'lastBackupAt': lastBackupAt?.toUtc().toIso8601String(),
+    'showLineNumbers': showLineNumbers,
   };
 
   static LocalSettings fromJson(Object? raw) {
@@ -100,6 +103,7 @@ class LocalSettings {
       secretsPersisted: boolField('secretsPersisted', true),
       lastSyncAt: dateField('lastSyncAt'),
       lastBackupAt: dateField('lastBackupAt'),
+      showLineNumbers: boolField('showLineNumbers', false),
     );
   }
 }

@@ -246,6 +246,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           return ListView(
             padding: const EdgeInsets.only(bottom: 32),
             children: [
+              const _SectionHeader('Редактор'),
+              SwitchListTile(
+                title: const Text('Показывать номера строк'),
+                subtitle: const Text(
+                  'Отображать аккуратную нумерацию строк в редакторе заметок',
+                ),
+                value: settings.showLineNumbers,
+                onChanged: controller.busy
+                    ? null
+                    : (value) => controller.setShowLineNumbers(value),
+              ),
+              const Divider(),
               const _SectionHeader('Git'),
               ListTile(
                 title: const Text('Репозиторий'),

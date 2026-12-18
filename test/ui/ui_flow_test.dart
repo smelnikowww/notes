@@ -203,6 +203,53 @@ void main() {
     expect(find.textContaining('Вложения'), findsWidgets);
   });
 
+  testWidgets('line numbers toggle in settings controls editor gutter', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.runAsync(
+      () => controller.createNote('Строки', content: 'раз\nдва\nтри'),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: SettingsScreen(
+          controller: controller,
+          fileActions: _FakeFileActions(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Показывать номера строк'), findsOneWidget);
+    expect(controller.settings.showLineNumbers, isFalse);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Показывать номера строк'));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    });
+    await tester.pumpAndSettle();
+    expect(controller.settings.showLineNumbers, isTrue);
+
+    final noteName = controller.workspace.orderedNotes.first;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: EditorScreen(
+          controller: controller,
+          fileActions: _FakeFileActions(),
+          noteName: noteName,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+  });
+
   testWidgets('settings wipe button erases local data and returns to setup', (
     tester,
   ) async {
@@ -242,5 +289,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.phase, AppPhase.setup);
     expect(controller.settings.initialized, isFalse);
+  });
+
+  test('saved file locations decode Cyrillic URI names for snackbars', () {
+    final uri = Uri.parse(
+      'file:///home/user/%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8/%D0%97%D0%B0%D0%BC%D0%B5%D1%82%D0%BA%D0%B8.apk',
+    );
+    expect(displaySavedLocation(uri), '/home/user/Загрузки/Заметки.apk');
   });
 }

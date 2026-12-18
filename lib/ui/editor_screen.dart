@@ -28,6 +28,8 @@ class EditorScreen extends StatefulWidget {
 
 class _EditorScreenState extends State<EditorScreen> {
   final _textController = TextEditingController();
+  final _editorScrollController = ScrollController();
+  final _gutterOffset = ValueNotifier<double>(0);
   final _history = TextHistory();
   final _searchController = TextEditingController();
   Timer? _draftTimer;
@@ -44,7 +46,23 @@ class _EditorScreenState extends State<EditorScreen> {
   void initState() {
     super.initState();
     _noteName = widget.noteName;
+    _editorScrollController.addListener(_syncGutterScroll);
+    controller.addListener(_onControllerChanged);
     _loadNote();
+  }
+
+  void _onControllerChanged() {
+    if (mounted) {
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncGutterScroll());
+    }
+  }
+
+  void _syncGutterScroll() {
+    if (!_editorScrollController.hasClients) {
+      return;
+    }
+    _gutterOffset.value = _editorScrollController.offset;
   }
 
   Future<void> _loadNote() async {
@@ -100,6 +118,10 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
+    controller.removeListener(_onControllerChanged);
+    _editorScrollController.removeListener(_syncGutterScroll);
+    _editorScrollController.dispose();
+    _gutterOffset.dispose();
     _draftTimer?.cancel();
     if (_loaded && _textController.text != _savedContent) {
       unawaited(
@@ -120,6 +142,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _recalculateSearch();
     _scheduleDraftSave(value);
     setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncGutterScroll());
   }
 
   void _scheduleDraftSave(String value) {
@@ -183,6 +206,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _recalculateSearch();
     _scheduleDraftSave(text);
     setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncGutterScroll());
   }
 
   void _recalculateSearch() {
@@ -431,6 +455,102 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  Widget _buildEditorWithLineNumbers(
+    BuildContext context,
+    BoxConstraints constraints,
+    Widget editorTextField,
+  ) {
+    final lines = _textController.text.split('\n');
+    final lineCount = lines.isEmpty ? 1 : lines.length;
+    final digits = lineCount.toString().length;
+    final textScaler = MediaQuery.textScalerOf(context);
+    const editorStyle = TextStyle(fontSize: 16, height: 1.5);
+    final lineHeight = textScaler.scale(16) * 1.5;
+    final numberStyle = TextStyle(
+      fontSize: 13,
+      height: lineHeight / textScaler.scale(13),
+      color: const Color(0xFF9A9A9A),
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final numberPainter = TextPainter(
+      text: TextSpan(text: '9' * digits, style: numberStyle),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+    )..layout();
+    final gutterWidth = numberPainter.width.ceilToDouble() + 20;
+    final textWidth = (constraints.maxWidth - gutterWidth - 4)
+        .clamp(40.0, constraints.maxWidth)
+        .toDouble();
+    const strutStyle = StrutStyle(
+      fontSize: 16,
+      height: 1.5,
+      forceStrutHeight: true,
+    );
+    final gutterLines = <Widget>[];
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final painter = TextPainter(
+        text: TextSpan(text: line.isEmpty ? ' ' : line, style: editorStyle),
+        textDirection: TextDirection.ltr,
+        textScaler: textScaler,
+        strutStyle: strutStyle,
+      )..layout(maxWidth: textWidth);
+      final height = painter.height < lineHeight ? lineHeight : painter.height;
+      gutterLines.add(
+        SizedBox(
+          height: height,
+          child: Align(
+            alignment: Alignment.topRight,
+            child: Text(
+              '${i + 1}',
+              style: numberStyle,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.visible,
+            ),
+          ),
+        ),
+      );
+    }
+    final gutter = Container(
+      width: gutterWidth,
+      decoration: const BoxDecoration(
+        color: Color(0xFFF6F6F6),
+        border: Border(right: BorderSide(color: Color(0xFFE6E6E6))),
+      ),
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          minWidth: gutterWidth,
+          maxWidth: gutterWidth,
+          minHeight: 0,
+          maxHeight: double.infinity,
+          child: ValueListenableBuilder<double>(
+            valueListenable: _gutterOffset,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: gutterLines,
+              ),
+            ),
+            builder: (context, offset, child) =>
+                Transform.translate(offset: Offset(0, -offset), child: child),
+          ),
+        ),
+      ),
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        gutter,
+        const SizedBox(width: 8),
+        Expanded(child: editorTextField),
+      ],
+    );
+  }
+
   String _formatSize(int bytes) {
     if (bytes < 1024) {
       return '$bytes Б';
@@ -531,22 +651,43 @@ class _EditorScreenState extends State<EditorScreen> {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: TextField(
-                controller: _textController,
-                autofocus: false,
-                maxLines: null,
-                expands: true,
-                textAlignVertical: TextAlignVertical.top,
-                keyboardType: TextInputType.multiline,
-                style: const TextStyle(fontSize: 16, height: 1.5),
-                decoration: const InputDecoration(
-                  hintText: 'Текст заметки…',
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                ),
-                onChanged: _onChanged,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final showLineNumbers = controller.settings.showLineNumbers;
+                  final editorTextField = TextField(
+                    controller: _textController,
+                    scrollController: _editorScrollController,
+                    autofocus: false,
+                    maxLines: null,
+                    expands: true,
+                    textAlignVertical: TextAlignVertical.top,
+                    keyboardType: TextInputType.multiline,
+                    style: const TextStyle(fontSize: 16, height: 1.5),
+                    strutStyle: const StrutStyle(
+                      fontSize: 16,
+                      height: 1.5,
+                      forceStrutHeight: true,
+                    ),
+                    decoration: const InputDecoration(
+                      hintText: 'Текст заметки…',
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    onChanged: _onChanged,
+                  );
+                  if (!showLineNumbers) {
+                    return editorTextField;
+                  }
+                  return _buildEditorWithLineNumbers(
+                    context,
+                    constraints,
+                    editorTextField,
+                  );
+                },
               ),
             ),
           ),

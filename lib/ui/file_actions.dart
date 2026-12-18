@@ -42,6 +42,18 @@ class PlatformFileActions implements FileActions {
         dialogTitle: 'Сохранить',
       );
     }
-    return uri?.toString();
+    if (uri == null) {
+      return null;
+    }
+    return displaySavedLocation(uri);
   }
+}
+
+/// Converts a file URI to a readable local path so Cyrillic/Unicode names are
+/// shown as text rather than percent-encoded (%D0%97...) in notifications.
+String displaySavedLocation(Uri uri) {
+  if (uri.scheme == 'file') {
+    return uri.toFilePath();
+  }
+  return uri.toString();
 }
