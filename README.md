@@ -71,8 +71,14 @@ flutter test
 Git-сценарии на локальном bare-репозитории, секреты/PIN, редактор и черновики,
 а также UI-сценарии.
 
-CI-матрица: анализ и тесты на Linux, тесты на Windows, сборки Linux, Windows и
-Android.
+CI отключён: анализ, тесты и сборки выполняются локально. Для проверки:
+
+```bash
+flutter analyze
+flutter test
+flutter build linux --release
+flutter build apk --release  # требуется Android SDK/NDK из раздела Android
+```
 
 
 ## Releases
