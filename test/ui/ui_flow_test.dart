@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -266,11 +267,20 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final controller = await makeController(tester);
+      final fontFile = File('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');
+      if (fontFile.existsSync()) {
+        final bytes = fontFile.readAsBytesSync();
+        final loader = FontLoader('NotesTestFont')
+          ..addFont(Future.value(ByteData.sublistView(bytes)));
+        await loader.load();
+      }
       final lines = [
         'короткая строка',
         List.filled(20, 'слово').join(' '),
         'ещё одна обычная',
         List.filled(30, 'длинноеслово').join(' '),
+        List.filled(17, 'словобуквы').join(' '),
+        'x' * 140,
         'последняя',
       ];
       await tester.runAsync(() async {

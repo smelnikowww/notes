@@ -505,7 +505,8 @@ class _EditorScreenState extends State<EditorScreen> {
       gap = 6;
     }
 
-    const caretMargin = 2.0;
+    // RenderEditable reserves caret gap (1 px) + cursor width (2 px).
+    const caretMargin = 3.0;
     final editorWidth = (contentWidth - gutterWidth - gap)
         .clamp(40.0, contentWidth)
         .toDouble();
@@ -534,6 +535,7 @@ class _EditorScreenState extends State<EditorScreen> {
       controller: _textController,
       autofocus: false,
       maxLines: null,
+      cursorWidth: 2.0,
       textAlignVertical: TextAlignVertical.top,
       keyboardType: TextInputType.multiline,
       style: editorStyle,
