@@ -103,3 +103,7 @@ android/app/src/main/jniLibs/
 android/app/src/main/cpp/7zip/CPP/7zip/Bundles/Alone2/obj-*/
 
 android/app/src/main/cpp/7zip/CPP/7zip/Bundles/Alone2/_o/
+
+# --- Release artifacts committed intentionally ---
+!releases/**/*.apk
+!releases/**/*.deb

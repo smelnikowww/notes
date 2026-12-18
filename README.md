@@ -75,6 +75,27 @@ CI-матрица: анализ и тесты на Linux, тесты на Window
 Android.
 
 
+## Releases
+
+Готовые сборки лежат в `releases/<версия>/`:
+
+- `releases/1.0.0/notes-1.0.0-android.apk` — Android APK
+  (`arm64-v8a`, `x86_64`; подписан debug-ключом, для тестовой приёмки);
+- `releases/1.0.0/notes-1.0.0-linux-amd64.deb` — Debian/Ubuntu пакет:
+  ```bash
+  sudo apt install ./notes-1.0.0-linux-amd64.deb
+  ```
+  После установки приложение доступно как `notes` и в меню запуска
+  «Заметки»;
+- `SHA256SUMS.txt` — контрольные суммы.
+
+Сборка Linux-пакета:
+
+```bash
+flutter build linux --release
+./linux/scripts/package_deb.sh
+```
+
 ## Android: JGit и JNI 7-Zip
 
 На Android системные `git` и `7z` недоступны, поэтому используются:
