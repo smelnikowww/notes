@@ -1,0 +1,2 @@
+da8ec42f782464b7f3ce021c70ed49ba43e9876195b305baf43dc598523d26a0  notes-1.0.2-android.apk
+0fee61a8940ca9961cbc50fe697eff1227bbc8fa5c3416420c0ca3186309fd6a  notes-1.0.2-linux-amd64.deb

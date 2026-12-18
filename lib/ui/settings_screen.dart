@@ -257,6 +257,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? null
                     : (value) => controller.setShowLineNumbers(value),
               ),
+              SwitchListTile(
+                title: const Text('Чередовать фон строк'),
+                subtitle: const Text(
+                  'Чётные и нечётные логические строки отличаются лёгким фоном — видно, где строка переносится',
+                ),
+                value: settings.alternateLineBackgrounds,
+                onChanged: controller.busy
+                    ? null
+                    : (value) => controller.setAlternateLineBackgrounds(value),
+              ),
               const Divider(),
               const _SectionHeader('Git'),
               ListTile(

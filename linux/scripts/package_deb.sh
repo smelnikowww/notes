@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BUNDLE="${1:-${ROOT}/build/linux/x64/release/bundle}"
-VERSION="${2:-1.0.1}"
+VERSION="${2:-1.0.2}"
 OUT_DIR="${3:-${ROOT}/build/linux/deb}"
 ARCH="amd64"
 
@@ -52,7 +52,7 @@ Architecture: ${ARCH}
 Maintainer: Sergey Melnikov <smelnikov@aimc.io>
 Depends: libgtk-3-0, libsecret-1-0, libjsoncpp25, liblzma5, libstdc++6, libglib2.0-0
 Installed-Size: $(du -sk "${PKG_ROOT}/opt/notes" | cut -f1)
-Description: Локальный-first трекер заметок
+Description: Local-first трекер заметок
  Заметки в зашифрованном архиве Заметки.7z с синхронизацией через Git.
 CONTROL
 

@@ -1,6 +1,6 @@
 # Заметки
 
-Локальный-first трекер заметок для Android, Linux и Windows на Flutter.
+Local-first трекер заметок для Android, Linux и Windows на Flutter.
 
 ## Что умеет приложение
 
@@ -85,11 +85,11 @@ flutter build apk --release  # требуется Android SDK/NDK из разд�
 
 Готовые сборки лежат в `releases/<версия>/`:
 
-- `releases/1.0.1/notes-1.0.1-android.apk` — Android APK
+- `releases/1.0.2/notes-1.0.2-android.apk` — Android APK
   (`arm64-v8a`, `x86_64`; подписан debug-ключом, для тестовой приёмки);
-- `releases/1.0.1/notes-1.0.1-linux-amd64.deb` — Debian/Ubuntu пакет:
+- `releases/1.0.2/notes-1.0.2-linux-amd64.deb` — Debian/Ubuntu пакет:
   ```bash
-  sudo apt install ./notes-1.0.1-linux-amd64.deb
+  sudo apt install ./notes-1.0.2-linux-amd64.deb
   ```
   После установки приложение доступно как `notes` и в меню запуска
   «Заметки»;

@@ -575,6 +575,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onPressed: controller.busy ? null : _confirmPull,
               ),
               PopupMenuButton<String>(
+                tooltip: 'Меню',
                 onSelected: (value) {
                   switch (value) {
                     case 'check':
@@ -765,6 +766,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       onTap: () => _openEditor(name),
       trailing: PopupMenuButton<String>(
+        tooltip: 'Действия с заметкой',
         onSelected: (value) {
           if (value == 'rename') {
             _renameNote(name);

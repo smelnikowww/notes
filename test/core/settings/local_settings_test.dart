@@ -18,6 +18,7 @@ void main() {
     expect(store.settings.branch, 'main');
     expect(store.settings.localDirty, isFalse);
     expect(store.settings.showLineNumbers, isFalse);
+    expect(store.settings.alternateLineBackgrounds, isFalse);
 
     store.settings
       ..initialized = true
@@ -29,7 +30,8 @@ void main() {
       ..pinLockedUntil = DateTime.utc(2026, 12, 18, 12)
       ..localDirty = true
       ..lastSyncAt = DateTime.utc(2026, 12, 18, 11)
-      ..showLineNumbers = true;
+      ..showLineNumbers = true
+      ..alternateLineBackgrounds = true;
     await store.save();
 
     final reopened = await LocalSettingsStore.open(tempDir);
@@ -40,6 +42,7 @@ void main() {
     expect(reopened.settings.pinLockedUntil, DateTime.utc(2026, 12, 18, 12));
     expect(reopened.settings.localDirty, isTrue);
     expect(reopened.settings.showLineNumbers, isTrue);
+    expect(reopened.settings.alternateLineBackgrounds, isTrue);
   });
 
   test('rejects corrupted settings', () async {

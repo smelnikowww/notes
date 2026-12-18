@@ -26,6 +26,7 @@ class LocalSettings {
     this.lastSyncAt,
     this.lastBackupAt,
     this.showLineNumbers = false,
+    this.alternateLineBackgrounds = false,
   });
 
   bool initialized;
@@ -41,6 +42,7 @@ class LocalSettings {
   DateTime? lastSyncAt;
   DateTime? lastBackupAt;
   bool showLineNumbers;
+  bool alternateLineBackgrounds;
 
   Map<String, dynamic> toJson() => {
     'schemaVersion': 1,
@@ -57,6 +59,7 @@ class LocalSettings {
     'lastSyncAt': lastSyncAt?.toUtc().toIso8601String(),
     'lastBackupAt': lastBackupAt?.toUtc().toIso8601String(),
     'showLineNumbers': showLineNumbers,
+    'alternateLineBackgrounds': alternateLineBackgrounds,
   };
 
   static LocalSettings fromJson(Object? raw) {
@@ -104,6 +107,7 @@ class LocalSettings {
       lastSyncAt: dateField('lastSyncAt'),
       lastBackupAt: dateField('lastBackupAt'),
       showLineNumbers: boolField('showLineNumbers', false),
+      alternateLineBackgrounds: boolField('alternateLineBackgrounds', false),
     );
   }
 }

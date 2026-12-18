@@ -34,6 +34,9 @@ class _NotesAppState extends State<NotesApp> {
       title: 'Заметки',
       debugShowCheckedModeBanner: false,
       theme: NotesTheme.light(),
+      locale: const Locale('ru'),
+      supportedLocales: const [Locale('ru')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: AnimatedBuilder(
         animation: widget.controller,
         builder: (context, _) {

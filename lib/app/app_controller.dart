@@ -674,6 +674,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setAlternateLineBackgrounds(bool value) async {
+    settings.alternateLineBackgrounds = value;
+    await service.settingsStore.save();
+    notifyListeners();
+  }
+
   Future<void> updatePin({required String newPin, String? keyBase64}) async {
     await pinService.setPin(newPin, keyBase64: keyBase64);
     notifyListeners();

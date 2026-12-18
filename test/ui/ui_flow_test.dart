@@ -161,7 +161,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.workspace.readNote('Заметка.txt'), 'hello world!');
 
-      await tester.pageBack();
+      await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(find.textContaining('hello world!'), findsOneWidget);
     },
@@ -248,6 +248,12 @@ void main() {
     expect(find.text('1'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
+
+    await tester.runAsync(() => controller.setAlternateLineBackgrounds(true));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('line-background-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('line-background-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('line-background-2')), findsOneWidget);
   });
 
   testWidgets('settings wipe button erases local data and returns to setup', (
