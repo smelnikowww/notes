@@ -45,9 +45,11 @@ config.json
 Linux-сборка:
 ```bash
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev \
-  liblzma-dev libsecret-1-dev libjsoncpp-dev libsecret-1-0 gnome-keyring zenity
+  liblzma-dev libsecret-1-dev libjsoncpp-dev libayatana-appindicator3-dev \
+  libsecret-1-0 gnome-keyring zenity
 ```
 Для работы приложения на Linux нужен запущенный keyring (`gnome-keyring`).
+В системном трее появляется иконка приложения с меню «Открыть заметки» и «Выход»; закрытие окна скрывает его в трей.
 
 ```bash
 flutter pub get

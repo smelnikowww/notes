@@ -1,12 +1,16 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <libayatana-appindicator/app-indicator.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* window;
+  AppIndicator* indicator;
+  GtkWidget* tray_menu;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -16,13 +20,86 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+static void tray_open_activate(GtkMenuItem* item, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->window != nullptr) {
+    gtk_widget_show(GTK_WIDGET(self->window));
+    gtk_window_present(self->window);
+  }
+}
+
+static void tray_quit_activate(GtkMenuItem* item, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  g_application_quit(G_APPLICATION(self));
+}
+
+static gboolean window_delete_event(GtkWidget* widget, GdkEvent* event,
+                                    gpointer user_data) {
+  // Closing the window hides it to the system tray; use tray -> Выход to quit.
+  gtk_widget_hide(widget);
+  return TRUE;
+}
+
+static void setup_tray(MyApplication* self, GtkWindow* window) {
+  if (self->indicator != nullptr) {
+    return;
+  }
+  g_autofree gchar* exe_path = g_file_read_link("/proc/self/exe", nullptr);
+  g_autofree gchar* exe_dir =
+      exe_path != nullptr ? g_path_get_dirname(exe_path) : nullptr;
+  g_autofree gchar* data_dir =
+      exe_dir != nullptr ? g_build_filename(exe_dir, "data", nullptr) : nullptr;
+
+  AppIndicator* indicator = nullptr;
+  if (data_dir != nullptr && g_file_test(data_dir, G_FILE_TEST_IS_DIR)) {
+    indicator = app_indicator_new_with_path(
+        "notes-app", "notes", APP_INDICATOR_CATEGORY_APPLICATION_STATUS,
+        data_dir);
+  } else {
+    indicator = app_indicator_new(
+        "notes-app", "notes", APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
+  }
+  if (indicator == nullptr) {
+    return;
+  }
+  app_indicator_set_title(indicator, "Заметки");
+  app_indicator_set_status(indicator, APP_INDICATOR_STATUS_ACTIVE);
+
+  GtkWidget* menu = gtk_menu_new();
+
+  GtkWidget* open_item = gtk_menu_item_new_with_label("Открыть заметки");
+  g_signal_connect(open_item, "activate", G_CALLBACK(tray_open_activate), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), open_item);
+
+  GtkWidget* separator = gtk_separator_menu_item_new();
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), separator);
+
+  GtkWidget* quit_item = gtk_menu_item_new_with_label("Выход");
+  g_signal_connect(quit_item, "activate", G_CALLBACK(tray_quit_activate), self);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), quit_item);
+
+  gtk_widget_show_all(menu);
+  app_indicator_set_menu(indicator, GTK_MENU(menu));
+  self->indicator = indicator;
+  self->tray_menu = menu;
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
 
+  if (self->window != nullptr) {
+    gtk_widget_show(GTK_WIDGET(self->window));
+    gtk_window_present(self->window);
+    return;
+  }
+
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->window = window;
   gtk_window_set_default_size(window, 1280, 720);
+  g_signal_connect(window, "delete-event", G_CALLBACK(window_delete_event),
+                   self);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -66,6 +143,7 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
+  setup_tray(self, window);
 }
 
 // Implements GApplication::local_command_line.
@@ -110,6 +188,8 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->indicator);
+  g_clear_pointer(&self->tray_menu, gtk_widget_destroy);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
