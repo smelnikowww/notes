@@ -40,8 +40,14 @@ config.json
 
 ## Разработка
 
-Требования: Flutter 3.50.3, Git, 7-Zip (`7z`/`7zz`), Linux: `libsecret-1-0`
-и запущенный keyring (`gnome-keyring`).
+Требования: Flutter 3.50.3, Git, 7-Zip (`7z`/`7zz`).
+
+Linux-сборка:
+```bash
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev \
+  liblzma-dev libsecret-1-dev libjsoncpp-dev libsecret-1-0 gnome-keyring zenity
+```
+Для работы приложения на Linux нужен запущенный keyring (`gnome-keyring`).
 
 ```bash
 flutter pub get
