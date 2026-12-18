@@ -114,7 +114,6 @@ class NotesService {
   Directory get stateDir => Directory('${appDataDir.path}/state');
   Directory get draftsDir => Directory('${appDataDir.path}/drafts');
   Directory get tmpDir => Directory('${appDataDir.path}/tmp');
-  Directory get savedDir => Directory('${appDataDir.path}/saved');
   File get repoArchiveFile =>
       File('${repoDir.path}/${ArchiveLayout.defaultArchiveName}');
 
@@ -478,30 +477,8 @@ class NotesService {
     }
   }
 
-  Future<File> saveCurrentStateCopy() async {
+  Future<NotesWorkspace> takeCloud() async {
     _requireSession();
-    await savedDir.create(recursive: true);
-    final now = _clock();
-    String two(int value) => value.toString().padLeft(2, '0');
-    final base =
-        'state-${now.year}-${two(now.month)}-${two(now.day)}-${two(now.hour)}${two(now.minute)}';
-    var name = '$base.7z';
-    var target = File('${savedDir.path}/$name');
-    var counter = 1;
-    while (await target.exists()) {
-      name = '$base-$counter.7z';
-      target = File('${savedDir.path}/$name');
-      counter++;
-    }
-    await saveBackup(destinationDir: savedDir, fileName: name);
-    return target;
-  }
-
-  Future<NotesWorkspace> takeCloud({bool saveLocalCopyFirst = false}) async {
-    _requireSession();
-    if (saveLocalCopyFirst) {
-      await saveCurrentStateCopy();
-    }
     await git.resetToRemote(
       repoDir: repoDir,
       branch: settings.branch,
@@ -516,11 +493,8 @@ class NotesService {
     return workspace;
   }
 
-  Future<void> makeMineMain({bool saveLocalCopyFirst = false}) async {
+  Future<void> makeMineMain() async {
     _requireSession();
-    if (saveLocalCopyFirst) {
-      await saveCurrentStateCopy();
-    }
     final password = _requireSecrets().archivePassword;
     final snapshot = await checkRemote();
     await tmpDir.create(recursive: true);
@@ -574,18 +548,12 @@ class NotesService {
     await _clearDrafts();
   }
 
-  Future<NotesWorkspace> switchBranch({
-    required String newBranch,
-    bool saveLocalCopyFirst = false,
-  }) async {
+  Future<NotesWorkspace> switchBranch({required String newBranch}) async {
     _requireSession();
     final trimmed = newBranch.trim();
     await git.validateBranchName(trimmed);
     if (trimmed == settings.branch) {
       return workspace;
-    }
-    if (saveLocalCopyFirst) {
-      await saveCurrentStateCopy();
     }
     final current = await checkRemote();
     if (!current.isUpToDate || current.hasLocalChanges) {
@@ -613,11 +581,8 @@ class NotesService {
     return workspace;
   }
 
-  Future<String> trimHistory({bool saveLocalCopyFirst = false}) async {
+  Future<String> trimHistory() async {
     _requireSession();
-    if (saveLocalCopyFirst) {
-      await saveCurrentStateCopy();
-    }
     final snapshot = await checkRemote();
     if (!snapshot.isUpToDate || snapshot.hasLocalChanges) {
       throw NotesServiceException(
@@ -638,7 +603,7 @@ class NotesService {
   }
 
   /// Erases all local data on this device: workspace, local repo, drafts,
-  /// saved copies, settings and secrets from the OS keychain.
+  /// settings and secrets from the OS keychain.
   ///
   /// Remote Git data is not touched. Returns a warning when the OS keychain
   /// could not be cleared (local files are still erased).

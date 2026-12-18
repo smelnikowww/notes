@@ -229,8 +229,6 @@ void main() {
       final conflict = await a.checkRemote();
       expect(conflict.needsConflict, isTrue);
 
-      final copy = await a.saveCurrentStateCopy();
-      expect(copy.existsSync(), isTrue);
       expect(await commitCount(bareRepo, 'main'), commitsBeforeCopy);
 
       // Take cloud version.
@@ -248,9 +246,7 @@ void main() {
 
       final conflict2 = await a.checkRemote();
       expect(conflict2.needsConflict, isTrue);
-      final savedBeforeMine = a.savedDir.listSync().length;
-      await a.makeMineMain(saveLocalCopyFirst: true);
-      expect(a.savedDir.listSync().length, savedBeforeMine + 1);
+      await a.makeMineMain();
       expect(a.settings.localDirty, isFalse);
 
       // Fresh device sees A's version as main.

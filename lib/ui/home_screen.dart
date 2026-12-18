@@ -1,12 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
-import '../core/archive/archive_layout.dart';
 import '../core/editor/search.dart';
 import '../core/state/note_name.dart';
 import '../core/state/workspace.dart';
 import '../core/sync/git_models.dart';
 import 'editor_screen.dart';
+import 'backup_helper.dart';
 import 'file_actions.dart';
 import 'settings_screen.dart';
 
@@ -325,34 +325,39 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _saveBackup() async {
-    final temp = await controller.prepareBackupArchive();
-    if (temp == null) {
+    final result = await saveVerifiedBackupToChosenPlace(
+      controller: controller,
+      fileActions: widget.fileActions,
+    );
+    if (!mounted) {
       return;
     }
-    try {
-      final savedUri = await widget.fileActions.saveFile(
-        suggestedName: ArchiveLayout.defaultArchiveName,
-        source: temp,
-      );
-      if (savedUri != null) {
-        await controller.markBackupSaved();
-        if (mounted) {
-          _showSnack('Бэкап сохранён: $savedUri');
-        }
-      }
-    } catch (error) {
-      if (mounted) {
-        _showSnack('Не удалось сохранить бэкап: $error');
-      }
-    } finally {
-      if (await temp.exists()) {
-        await temp.delete();
-      }
+    if (result.outcome == BackupOutcome.saved) {
+      _showSnack('Бэкап сохранён: ${result.uri}');
+    } else if (result.outcome == BackupOutcome.failed) {
+      _showSnack(result.error ?? 'Не удалось сохранить бэкап.');
     }
   }
 
+  Future<bool> _backupBeforeAction() async {
+    final result = await saveVerifiedBackupToChosenPlace(
+      controller: controller,
+      fileActions: widget.fileActions,
+    );
+    if (result.outcome == BackupOutcome.saved) {
+      if (mounted) {
+        _showSnack('Бэкап сохранён: ${result.uri}');
+      }
+      return true;
+    }
+    if (result.outcome == BackupOutcome.failed && mounted) {
+      _showSnack(result.error ?? 'Не удалось сохранить бэкап.');
+    }
+    return false;
+  }
+
   Future<void> _trimHistory() async {
-    var saveCopy = false;
+    var saveBackup = false;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -370,11 +375,11 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 12),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                value: saveCopy,
+                value: saveBackup,
                 onChanged: (value) =>
-                    setDialogState(() => saveCopy = value ?? false),
+                    setDialogState(() => saveBackup = value ?? false),
                 title: const Text(
-                  'Сохранить локальную копию перед компактированием',
+                  'Сохранить бэкап (Заметки.7z) перед компактированием',
                 ),
               ),
             ],
@@ -393,7 +398,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (confirmed == true) {
-      await controller.trimHistory(saveLocalCopyFirst: saveCopy);
+      if (saveBackup && !await _backupBeforeAction()) {
+        return;
+      }
+      await controller.trimHistory();
     }
   }
 
@@ -417,7 +425,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     _dialogVisible = true;
-    var saveCopy = false;
+    var saveBackup = false;
     try {
       await showDialog<void>(
         context: context,
@@ -436,13 +444,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 12),
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
-                      value: saveCopy,
+                      value: saveBackup,
                       onChanged: busy
                           ? null
-                          : (value) =>
-                                setDialogState(() => saveCopy = value ?? false),
+                          : (value) => setDialogState(
+                              () => saveBackup = value ?? false,
+                            ),
                       title: const Text(
-                        'Сохранить локальную копию перед действием',
+                        'Сохранить бэкап (Заметки.7z) перед действием',
                       ),
                       subtitle: const Text('Необязательно, но рекомендуется'),
                     ),
@@ -454,9 +463,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   onPressed: busy
                       ? null
                       : () async {
-                          final ok = await controller.takeCloud(
-                            saveLocalCopyFirst: saveCopy,
-                          );
+                          if (saveBackup && !await _backupBeforeAction()) {
+                            return;
+                          }
+                          final ok = await controller.takeCloud();
                           if (ok && dialogContext.mounted) {
                             Navigator.of(dialogContext).pop();
                           } else if (dialogContext.mounted) {
@@ -469,9 +479,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   onPressed: busy
                       ? null
                       : () async {
-                          final ok = await controller.makeMineMain(
-                            saveLocalCopyFirst: saveCopy,
-                          );
+                          if (saveBackup && !await _backupBeforeAction()) {
+                            return;
+                          }
+                          final ok = await controller.makeMineMain();
                           if (ok && dialogContext.mounted) {
                             Navigator.of(dialogContext).pop();
                           } else if (dialogContext.mounted) {
@@ -479,24 +490,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           }
                         },
                   child: const Text('Сделать моё состояние главным'),
-                ),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          final file = await controller.saveCurrentStateCopy();
-                          if (dialogContext.mounted) {
-                            if (file != null) {
-                              ScaffoldMessenger.of(dialogContext).showSnackBar(
-                                SnackBar(
-                                  content: Text('Сохранено: ${file.path}'),
-                                ),
-                              );
-                            }
-                            setDialogState(() {});
-                          }
-                        },
-                  child: const Text('Сохранить текущее состояние'),
                 ),
                 TextButton(
                   onPressed: busy

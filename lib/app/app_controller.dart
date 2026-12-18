@@ -451,12 +451,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> takeCloud({bool saveLocalCopyFirst = false}) async {
+  Future<bool> takeCloud() async {
     _busy = true;
     _lastError = null;
     notifyListeners();
     try {
-      await service.takeCloud(saveLocalCopyFirst: saveLocalCopyFirst);
+      await service.takeCloud();
       _conflictSnapshot = null;
       _showPullPrompt = false;
       _remoteSnapshot = await service.checkRemote();
@@ -480,12 +480,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> makeMineMain({bool saveLocalCopyFirst = false}) async {
+  Future<bool> makeMineMain() async {
     _busy = true;
     _lastError = null;
     notifyListeners();
     try {
-      await service.makeMineMain(saveLocalCopyFirst: saveLocalCopyFirst);
+      await service.makeMineMain();
       _conflictSnapshot = null;
       _showPullPrompt = false;
       _remoteSnapshot = await service.checkRemote();
@@ -509,27 +509,6 @@ class AppController extends ChangeNotifier {
     } catch (error) {
       _lastError = 'Не удалось сделать локальное состояние главным: $error';
       return false;
-    } finally {
-      _busy = false;
-      notifyListeners();
-    }
-  }
-
-  Future<File?> saveCurrentStateCopy() async {
-    _busy = true;
-    _lastError = null;
-    notifyListeners();
-    try {
-      final file = await service.saveCurrentStateCopy();
-      _lastBackupPath = file.path;
-      _lastInfo = 'Сохранена локальная копия: ${file.path}';
-      return file;
-    } on ArchiveException catch (error) {
-      _lastError = _archiveErrorText(error);
-      return null;
-    } catch (error) {
-      _lastError = 'Не удалось сохранить локальную копию: $error';
-      return null;
     } finally {
       _busy = false;
       notifyListeners();
@@ -587,18 +566,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> switchBranch(
-    String newBranch, {
-    bool saveLocalCopyFirst = false,
-  }) async {
+  Future<bool> switchBranch(String newBranch) async {
     _busy = true;
     _lastError = null;
     notifyListeners();
     try {
-      await service.switchBranch(
-        newBranch: newBranch,
-        saveLocalCopyFirst: saveLocalCopyFirst,
-      );
+      await service.switchBranch(newBranch: newBranch);
       _remoteSnapshot = await service.checkRemote();
       _conflictSnapshot = null;
       _showPullPrompt = false;
@@ -622,12 +595,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> trimHistory({bool saveLocalCopyFirst = false}) async {
+  Future<bool> trimHistory() async {
     _busy = true;
     _lastError = null;
     notifyListeners();
     try {
-      await service.trimHistory(saveLocalCopyFirst: saveLocalCopyFirst);
+      await service.trimHistory();
       _remoteSnapshot = await service.checkRemote();
       _conflictSnapshot = null;
       _lastInfo = 'История Git скомпактирована.';

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
-import '../core/archive/archive_layout.dart';
+import 'backup_helper.dart';
 import 'file_actions.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -35,35 +35,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveBackup() async {
-    final temp = await controller.prepareBackupArchive();
-    if (temp == null) {
-      _report();
+    final result = await saveVerifiedBackupToChosenPlace(
+      controller: controller,
+      fileActions: widget.fileActions,
+    );
+    if (!mounted) {
       return;
     }
-    try {
-      final savedUri = await widget.fileActions.saveFile(
-        suggestedName: ArchiveLayout.defaultArchiveName,
-        source: temp,
+    if (result.outcome == BackupOutcome.saved) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Бэкап сохранён: ${result.uri}')));
+    } else if (result.outcome == BackupOutcome.failed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.error ?? 'Не удалось сохранить бэкап.')),
       );
-      if (savedUri != null) {
-        await controller.markBackupSaved();
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Бэкап сохранён: $savedUri')));
-        }
-      }
-    } catch (error) {
+    }
+  }
+
+  Future<bool> _backupBeforeAction() async {
+    final result = await saveVerifiedBackupToChosenPlace(
+      controller: controller,
+      fileActions: widget.fileActions,
+    );
+    if (result.outcome == BackupOutcome.saved) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Не удалось сохранить бэкап: $error')),
+          SnackBar(content: Text('Бэкап сохранён: ${result.uri}')),
         );
       }
-    } finally {
-      if (await temp.exists()) {
-        await temp.delete();
-      }
+      return true;
     }
+    if (result.outcome == BackupOutcome.failed && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.error ?? 'Не удалось сохранить бэкап.')),
+      );
+    }
+    return false;
   }
 
   Future<void> _wipeAllData() async {
@@ -72,7 +80,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Стереть все данные?'),
         content: const Text(
-          'Будут удалены все заметки, вложения, черновики, локальные копии, '
+          'Будут удалены все заметки, вложения, черновики, '
           'настройки, PIN, пароль архива и PAT из системного хранилища. '
           'Это действие необратимо.\n\n'
           'Данные в Git-репозитории останутся; для доступа к ним потребуется '
@@ -104,13 +112,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _saveLocalCopy() async {
-    await controller.saveCurrentStateCopy();
-    _report();
-  }
-
   Future<void> _trimHistory() async {
-    var saveCopy = false;
+    var saveBackup = false;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -128,11 +131,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 12),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                value: saveCopy,
+                value: saveBackup,
                 onChanged: (value) =>
-                    setDialogState(() => saveCopy = value ?? false),
+                    setDialogState(() => saveBackup = value ?? false),
                 title: const Text(
-                  'Сохранить локальную копию перед компактированием',
+                  'Сохранить бэкап (Заметки.7z) перед компактированием',
                 ),
               ),
             ],
@@ -151,7 +154,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (confirmed == true) {
-      await controller.trimHistory(saveLocalCopyFirst: saveCopy);
+      if (saveBackup && !await _backupBeforeAction()) {
+        return;
+      }
+      await controller.trimHistory();
       _report();
     }
   }
@@ -160,7 +166,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final branchController = TextEditingController(
       text: controller.settings.branch,
     );
-    var saveCopy = false;
+    var saveBackup = false;
     final newBranch = await showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -183,10 +189,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                value: saveCopy,
+                value: saveBackup,
                 onChanged: (value) =>
-                    setDialogState(() => saveCopy = value ?? false),
-                title: const Text('Сохранить локальную копию перед сменой'),
+                    setDialogState(() => saveBackup = value ?? false),
+                title: const Text(
+                  'Сохранить бэкап (Заметки.7z) перед сменой ветки',
+                ),
               ),
             ],
           ),
@@ -210,7 +218,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         newBranch == controller.settings.branch) {
       return;
     }
-    await controller.switchBranch(newBranch, saveLocalCopyFirst: saveCopy);
+    if (saveBackup && !await _backupBeforeAction()) {
+      return;
+    }
+    await controller.switchBranch(newBranch);
     _report();
   }
 
@@ -297,14 +308,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   'Сохранить проверенный Заметки.7z в выбранное место',
                 ),
                 onTap: controller.busy ? null : _saveBackup,
-              ),
-              ListTile(
-                leading: const Icon(Icons.history),
-                title: const Text('Сохранить локальную копию'),
-                subtitle: const Text(
-                  'Копия состояния в папку saved приложения',
-                ),
-                onTap: controller.busy ? null : _saveLocalCopy,
               ),
               const Divider(),
               const _SectionHeader('Компакт истории'),
