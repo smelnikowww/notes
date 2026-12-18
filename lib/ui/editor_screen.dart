@@ -474,7 +474,15 @@ class _EditorScreenState extends State<EditorScreen> {
     final lines = _textController.text.split('\n');
     final lineCount = lines.isEmpty ? 1 : lines.length;
     final textScaler = MediaQuery.textScalerOf(context);
-    const editorStyle = TextStyle(fontSize: 16, height: 1.5);
+    // TextField merges the provided style with Theme.textTheme.bodyLarge.
+    // Use the exact same effective style for TextPainter measurements, so
+    // letterSpacing/fontFamily from the theme are accounted for when text wraps
+    // on narrow screens.
+    final baseInputStyle =
+        Theme.of(context).textTheme.bodyLarge ?? const TextStyle();
+    final editorStyle = baseInputStyle.merge(
+      const TextStyle(fontSize: 16, height: 1.5),
+    );
     final lineHeight = textScaler.scale(16) * 1.5;
     final numberStyle = TextStyle(
       fontSize: 13,

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:notes/app/app_controller.dart';
@@ -255,6 +257,64 @@ void main() {
     expect(find.byKey(const ValueKey('line-background-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('line-background-2')), findsOneWidget);
   });
+
+  testWidgets(
+    'line stripes align with wrapped logical lines on narrow screen',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await makeController(tester);
+      final lines = [
+        'короткая строка',
+        List.filled(20, 'слово').join(' '),
+        'ещё одна обычная',
+        List.filled(30, 'длинноеслово').join(' '),
+        'последняя',
+      ];
+      await tester.runAsync(() async {
+        await controller.createNote('Узкий экран', content: lines.join('\n'));
+        await controller.setShowLineNumbers(true);
+        await controller.setAlternateLineBackgrounds(true);
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NotesTheme.light(),
+          home: EditorScreen(
+            controller: controller,
+            fileActions: _FakeFileActions(),
+            noteName: controller.workspace.orderedNotes.first,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final renderEditable = tester.allRenderObjects
+          .whereType<RenderEditable>()
+          .first;
+      final editorTop = tester.getRect(find.byType(EditableText)).top;
+      var offset = 0;
+      for (var i = 0; i < lines.length; i++) {
+        final caret = renderEditable.getLocalRectForCaret(
+          TextPosition(offset: offset),
+        );
+        final stripe = tester.getRect(
+          find.byKey(ValueKey('line-background-$i')),
+        );
+        expect(stripe.top, closeTo(editorTop + caret.top, 0.5));
+        offset += lines[i].length + 1;
+      }
+      final lastStripe = tester.getRect(
+        find.byKey(ValueKey('line-background-${lines.length - 1}')),
+      );
+      expect(
+        lastStripe.bottom,
+        closeTo(tester.getRect(find.byType(EditableText)).bottom, 0.5),
+      );
+    },
+  );
 
   testWidgets('settings wipe button erases local data and returns to setup', (
     tester,
