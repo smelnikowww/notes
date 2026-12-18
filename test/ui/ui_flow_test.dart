@@ -112,6 +112,19 @@ void main() {
       expect(find.text('Заметка'), findsOneWidget);
       expect(find.textContaining('hello world'), findsOneWidget);
 
+      // Push and pull buttons require explicit confirmation.
+      await tester.tap(find.byTooltip('Зафиксировать состояние'));
+      await tester.pumpAndSettle();
+      expect(find.text('Зафиксировать состояние?'), findsOneWidget);
+      await tester.tap(find.text('Отмена'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Стянуть состояние'));
+      await tester.pumpAndSettle();
+      expect(find.text('Стянуть состояние?'), findsOneWidget);
+      await tester.tap(find.text('Отмена'));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Заметка'));
       await tester.pumpAndSettle();
 

@@ -271,6 +271,59 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _confirmCommitAndPush() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Зафиксировать состояние?'),
+        content: const Text(
+          'Собрать и проверить архив Заметки.7z, создать коммит и отправить '
+          'его в Git-репозиторий?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Зафиксировать'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.commitAndPush();
+    }
+  }
+
+  Future<void> _confirmPull() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Стянуть состояние?'),
+        content: const Text(
+          'Стянуть актуальное состояние из Git-репозитория? Локальное '
+          'состояние будет обновлено из облака. При конфликте появится '
+          'экран выбора версии.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Стянуть'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.pull();
+    }
+  }
+
   Future<void> _saveBackup() async {
     final temp = await controller.prepareBackupArchive();
     if (temp == null) {
@@ -519,14 +572,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.cloud_upload_outlined),
-                onPressed: controller.busy
-                    ? null
-                    : () => controller.commitAndPush(),
+                onPressed: controller.busy ? null : _confirmCommitAndPush,
               ),
               IconButton(
                 tooltip: 'Стянуть состояние',
                 icon: const Icon(Icons.cloud_download_outlined),
-                onPressed: controller.busy ? null : () => controller.pull(),
+                onPressed: controller.busy ? null : _confirmPull,
               ),
               PopupMenuButton<String>(
                 onSelected: (value) {
