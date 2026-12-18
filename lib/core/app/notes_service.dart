@@ -95,7 +95,9 @@ class NotesService {
         ArchiveService(
           Platform.isAndroid
               ? AndroidSevenZipService()
-              : SevenZipService(executable: const SevenZipLocator().locate()),
+              : SevenZipService(
+                  executable: SevenZipLocator.forCurrentProcess().locate(),
+                ),
         );
     return NotesService(
       appDataDir: appDataDir,
