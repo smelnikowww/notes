@@ -357,13 +357,13 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Очистить историю Git?'),
+          title: const Text('Компакт истории?'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'История будет заменена одним коммитом с текущим состоянием. '
+                'История будет сжата в один коммит с текущим состоянием. '
                 'Старые версии исчезнут из ветки. Ветки-бэкапы не создаются. '
                 'Другим устройствам потребуется взять версию из облака.',
               ),
@@ -373,7 +373,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 value: saveCopy,
                 onChanged: (value) =>
                     setDialogState(() => saveCopy = value ?? false),
-                title: const Text('Сохранить локальную копию перед очисткой'),
+                title: const Text(
+                  'Сохранить локальную копию перед компактированием',
+                ),
               ),
             ],
           ),
@@ -384,7 +386,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Очистить'),
+              child: const Text('Компактировать'),
             ),
           ],
         ),
@@ -604,10 +606,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     value: 'backup',
                     child: Text('Сохранить бэкап'),
                   ),
-                  PopupMenuItem(
-                    value: 'trim',
-                    child: Text('Очистить историю Git'),
-                  ),
+                  PopupMenuItem(value: 'trim', child: Text('Компакт истории')),
                   PopupMenuItem(value: 'lock', child: Text('Заблокировать')),
                 ],
               ),

@@ -115,13 +115,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Очистить историю Git?'),
+          title: const Text('Компакт истории?'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'История ветки будет заменена одним коммитом с текущим состоянием. '
+                'История ветки будет сжата в один коммит с текущим состоянием. '
                 'Ветки-бэкапы не создаются. Другие устройства должны будут взять '
                 'версию из облака.',
               ),
@@ -131,7 +131,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: saveCopy,
                 onChanged: (value) =>
                     setDialogState(() => saveCopy = value ?? false),
-                title: const Text('Сохранить локальную копию перед очисткой'),
+                title: const Text(
+                  'Сохранить локальную копию перед компактированием',
+                ),
               ),
             ],
           ),
@@ -142,7 +144,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Очистить'),
+              child: const Text('Компактировать'),
             ),
           ],
         ),
@@ -305,12 +307,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: controller.busy ? null : _saveLocalCopy,
               ),
               const Divider(),
-              const _SectionHeader('История Git'),
+              const _SectionHeader('Компакт истории'),
               ListTile(
                 leading: const Icon(Icons.cleaning_services_outlined),
-                title: const Text('Очистить историю'),
+                title: const Text('Компакт истории'),
                 subtitle: const Text(
-                  'Заменить историю ветки одним коммитом. Требует синхронизированного состояния.',
+                  'Сжать историю ветки в один коммит. Требует синхронизированного состояния.',
                 ),
                 onTap: controller.busy ? null : _trimHistory,
               ),

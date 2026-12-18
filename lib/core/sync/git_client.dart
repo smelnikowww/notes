@@ -449,7 +449,7 @@ class GitClient implements GitOperations {
     if (await isWorkingTreeDirty(repoDir: repoDir)) {
       throw const GitException(
         GitErrorCode.dirtyWorkingTree,
-        'Нельзя очистить историю при незакоммиченных изменениях.',
+        'Нельзя скомпактировать историю при незакоммиченных изменениях.',
       );
     }
     final local = await localHead(repoDir: repoDir);
@@ -457,7 +457,7 @@ class GitClient implements GitOperations {
     if (local == null || remote == null || local != remote) {
       throw const GitException(
         GitErrorCode.notSynced,
-        'Очистка истории доступна только при синхронизированном состоянии.',
+        'Компакт истории доступен только при синхронизированном состоянии.',
       );
     }
     final treeResult = await _run([

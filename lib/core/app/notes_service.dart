@@ -622,7 +622,7 @@ class NotesService {
     if (!snapshot.isUpToDate || snapshot.hasLocalChanges) {
       throw NotesServiceException(
         NotesServiceErrorCode.notSynced,
-        'Очистка истории доступна только при синхронизированном состоянии без локальных изменений.',
+        'Компакт истории доступен только при синхронизированном состоянии без локальных изменений.',
         snapshot: snapshot,
       );
     }

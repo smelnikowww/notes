@@ -240,6 +240,9 @@ void main() {
     expect(a.workspace.orderedNotes, contains('B.txt'));
     expect(a.showPullPrompt, isFalse);
 
+    await a.checkRemote();
+    expect(a.lastInfo, 'Изменений в облаке нет');
+
     // Dirty local + remote change → conflict snapshot.
     await a.saveNote('A.txt', 'local edit');
     await a.markLocalDirtyForTest();

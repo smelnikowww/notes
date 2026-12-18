@@ -352,6 +352,11 @@ class AppController extends ChangeNotifier {
     if (!service.hasSession) {
       return;
     }
+    if (!silent) {
+      _lastError = null;
+      _lastInfo = null;
+      notifyListeners();
+    }
     try {
       final snapshot = await service.checkRemote();
       _remoteSnapshot = snapshot;
@@ -359,6 +364,9 @@ class AppController extends ChangeNotifier {
       _showPullPrompt = snapshot.canPullCleanly;
       if (!silent) {
         _lastError = null;
+        if (!snapshot.needsConflict && !snapshot.canPullCleanly) {
+          _lastInfo = 'Изменений в облаке нет';
+        }
       }
     } on GitException catch (error) {
       if (!silent) {
@@ -622,7 +630,7 @@ class AppController extends ChangeNotifier {
       await service.trimHistory(saveLocalCopyFirst: saveLocalCopyFirst);
       _remoteSnapshot = await service.checkRemote();
       _conflictSnapshot = null;
-      _lastInfo = 'История Git очищена.';
+      _lastInfo = 'История Git скомпактирована.';
       return true;
     } on NotesServiceException catch (error) {
       _lastError = error.message;
@@ -631,7 +639,7 @@ class AppController extends ChangeNotifier {
       _lastError = _gitErrorText(error);
       return false;
     } catch (error) {
-      _lastError = 'Не удалось очистить историю: $error';
+      _lastError = 'Не удалось скомпактировать историю: $error';
       return false;
     } finally {
       _busy = false;
