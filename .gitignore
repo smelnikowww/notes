@@ -1,0 +1,105 @@
+# --- GSD / agent tooling ---
+.gsd/
+.bg-shell/
+.pi/
+.claude/
+.codex/
+
+# --- Secrets and local credentials ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+google-services.json
+secrets/
+credentials/
+tokens/
+*.token
+
+# --- Personal notes / user data (public repo must stay clean) ---
+# Личные заметки и отладочные архивы живут в private-репозитории notes-personal.
+/Заметки.7z
+**/Заметки*.7z
+*.7z
+!tests/fixtures/**/*.7z
+saved/
+backups/
+backup/
+decrypted/
+local-state/
+notes-personal/
+.notes-personal/
+*.sqlite
+*.db
+*.db-wal
+*.db-shm
+
+# --- OS / editor junk ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.idea/
+*.iml
+.vscode/
+.history/
+
+# --- Logs / temp / caches ---
+*.log
+logs/
+tmp/
+.tmp/
+.cache/
+*.tmp
+*.bak
+
+# --- Build outputs ---
+build/
+out/
+dist/
+target/
+.gradle/
+obj/
+bin/
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.apk
+*.aab
+*.so
+*.dll
+*.dylib
+local.properties
+captures/
+
+# --- Flutter / Dart ---
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+.packages
+/android/.gradle/
+/android/app/debug/
+/android/app/profile/
+/android/app/release/
+/windows/flutter/ephemeral/
+/linux/flutter/ephemeral/
+*.g.dart
+
+# --- Generated Android native 7-Zip build ---
+android/app/src/main/jniLibs/
+android/app/src/main/cpp/7zip/CPP/7zip/Bundles/Alone2/obj-*/
+
+android/app/src/main/cpp/7zip/CPP/7zip/Bundles/Alone2/_o/
