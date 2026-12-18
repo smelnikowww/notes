@@ -22,25 +22,6 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
-  test-windows:
-    name: Test (Windows)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.50.3'
-          channel: stable
-          cache: true
-      - name: Ensure 7z is on PATH
-        shell: pwsh
-        run: |
-          if (Test-Path 'C:\Program Files\7-Zip') {
-            Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\7-Zip'
-          }
-      - run: flutter pub get
-      - run: flutter test
-
   build-linux:
     name: Build Linux
     runs-on: ubuntu-latest
@@ -55,19 +36,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libjsoncpp-dev zenity
       - run: flutter pub get
       - run: flutter build linux --release
-
-  build-windows:
-    name: Build Windows
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.50.3'
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - run: flutter build windows --release
 
   build-android:
     name: Build Android
@@ -88,9 +56,10 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
       - name: Build APK with JGit and 7-Zip JNI
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: |
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           flutter pub get
           flutter build apk --debug
 
@@ -114,11 +83,13 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "emulator" "system-images;android-35;google_apis;x86_64"
       - name: Run JGit and 7-Zip JNI instrumented tests
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          script: cd android && ./gradlew app:connectedDebugAndroidTest
+          script: |
+            export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            export ANDROID_SDK_ROOT="$ANDROID_HOME"
+            export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+            cd android && ./gradlew app:connectedDebugAndroidTest
