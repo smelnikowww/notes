@@ -374,11 +374,6 @@ class GitBridge {
             val updateRemote = repo.updateRef("refs/remotes/origin/$branch")
             updateRemote.setNewObjectId(newId)
             updateRemote.forceUpdate()
-            try {
-                git.gc().call()
-            } catch (_: Throwable) {
-                // Best-effort local GC.
-            }
             return newId.name
         }
     }
