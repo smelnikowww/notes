@@ -26,7 +26,3 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 install(FILES resources/notes.png DESTINATION data)
-
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(APPINDICATOR REQUIRED IMPORTED_TARGET ayatana-appindicator3-0.1)
-target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::APPINDICATOR)

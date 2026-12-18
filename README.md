@@ -45,11 +45,21 @@ config.json
 Linux-сборка:
 ```bash
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev \
-  liblzma-dev libsecret-1-dev libjsoncpp-dev libayatana-appindicator3-dev \
+  liblzma-dev libsecret-1-dev libjsoncpp-dev \
   libsecret-1-0 gnome-keyring zenity
 ```
 Для работы приложения на Linux нужен запущенный keyring (`gnome-keyring`).
-В системном трее появляется иконка приложения с меню «Открыть заметки» и «Выход»; закрытие окна скрывает его в трей.
+
+Установка Linux-приложения в меню запуска пользователя (ярлык и иконка):
+
+```bash
+flutter build linux --release
+./linux/scripts/install_linux.sh
+```
+
+Скрипт копирует бандл в `~/.local/opt/notes`, иконку — в
+`~/.local/share/icons/hicolor`, и создаёт ярлык
+`~/.local/share/applications/com.smelnikowww.notes.desktop`.
 
 ```bash
 flutter pub get

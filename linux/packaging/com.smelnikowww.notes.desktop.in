@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Заметки
+Comment=Локальный-first трекер заметок
+Exec=@EXEC@
+Icon=notes
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=com.smelnikowww.notes
