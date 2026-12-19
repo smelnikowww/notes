@@ -90,11 +90,11 @@ flutter build apk --release  # требуется Android SDK/NDK из разд�
 
 Готовые сборки лежат в `releases/<версия>/`:
 
-- `releases/1.1.0/notes-1.1.0-android.apk` — Android APK
+- `releases/2.0.0/notes-2.0.0-android.apk` — Android APK
   (`arm64-v8a`, `x86_64`; подписан debug-ключом, для тестовой приёмки);
-- `releases/1.1.0/notes-1.1.0-linux-amd64.deb` — Debian/Ubuntu пакет:
+- `releases/2.0.0/notes-2.0.0-linux-amd64.deb` — Debian/Ubuntu пакет:
   ```bash
-  sudo apt install ./notes-1.1.0-linux-amd64.deb
+  sudo apt install ./notes-2.0.0-linux-amd64.deb
   ```
   После установки приложение доступно как `notes` и в меню запуска
   «Заметки»;

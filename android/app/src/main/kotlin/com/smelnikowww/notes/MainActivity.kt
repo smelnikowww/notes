@@ -29,22 +29,33 @@ class MainActivity : FlutterActivity() {
             gitBridge.handle(call, result)
         }
         MethodChannel(messenger, "notes/fs").setMethodCallHandler { call, result ->
-            if (call.method != "materializeDirectory") {
-                result.error("unsupported", "Unknown fs method: ${call.method}", null)
-                return@setMethodCallHandler
-            }
-            val uriString = (call.arguments as? Map<*, *>)?.get("uri") as? String
+            val args = (call.arguments as? Map<*, *>)?.entries
+                ?.associate { it.key.toString() to it.value } ?: emptyMap()
+            val uriString = args["uri"] as? String
             if (uriString == null) {
                 result.error("invalidUri", "Missing uri", null)
                 return@setMethodCallHandler
             }
             nativeExecutor.execute {
                 try {
-                    val path = materializeSafDirectory(uriString)
-                    runOnUiThread { result.success(path) }
+                    val value: Any? = when (call.method) {
+                        "materializeDirectory" -> materializeSafDirectory(uriString)
+                        "findConflicts" -> {
+                            val paths = (args["paths"] as? List<*>)?.map { it.toString() } ?: emptyList()
+                            findTreeConflicts(uriString, paths)
+                        }
+                        "copyDirectoryToTree" -> {
+                            val sourcePath = args["sourcePath"] as? String
+                                ?: throw IllegalArgumentException("Missing sourcePath")
+                            val policy = args["policy"] as? String ?: "overwrite"
+                            copyDirectoryToTree(uriString, File(sourcePath), policy)
+                        }
+                        else -> throw IllegalArgumentException("Unknown fs method: ${call.method}")
+                    }
+                    runOnUiThread { result.success(value) }
                 } catch (t: Throwable) {
                     runOnUiThread {
-                        result.error("copyFailed", t.message ?: "Could not copy directory", null)
+                        result.error("fsError", t.message ?: "FS operation failed", null)
                     }
                 }
             }
@@ -106,5 +117,110 @@ class MainActivity : FlutterActivity() {
     private fun sanitizeName(name: String): String {
         val cleaned = name.replace(Regex("[\\/:*?\"<>|]"), "_").trim()
         return cleaned.ifEmpty { "file" }
+    }
+
+    private fun treeRoot(uriString: String): DocumentFile {
+        val treeUri = Uri.parse(uriString)
+        return DocumentFile.fromTreeUri(applicationContext, treeUri)
+            ?: throw IllegalStateException("Не удалось открыть выбранную папку")
+    }
+
+    private fun findTreeConflicts(uriString: String, paths: List<String>): List<String> {
+        val root = treeRoot(uriString)
+        val conflicts = ArrayList<String>()
+        for (path in paths) {
+            val parts = path.replace('\\', '/').split('/').filter { it.isNotEmpty() }
+            if (parts.isEmpty()) continue
+            var current: DocumentFile? = root
+            for (index in parts.indices) {
+                if (current == null || !current.isDirectory) {
+                    current = null
+                    break
+                }
+                current = current.findFile(parts[index])
+            }
+            if (current != null) {
+                conflicts.add(path)
+            }
+        }
+        return conflicts
+    }
+
+    private fun copyDirectoryToTree(
+        uriString: String,
+        sourceDir: File,
+        policy: String
+    ): Map<String, Any> {
+        val root = treeRoot(uriString)
+        var written = 0
+        var renamed = 0
+        var overwritten = 0
+        fun copyContents(dir: File, parent: DocumentFile) {
+            val children = dir.listFiles()?.sortedBy { it.name } ?: emptyList()
+            for (child in children) {
+                val originalName = child.name
+                var targetName = originalName
+                var existing = parent.findFile(targetName)
+                if (existing != null) {
+                    if (child.isDirectory && existing.isDirectory) {
+                        copyContents(child, existing)
+                        continue
+                    }
+                    if (policy == "rename") {
+                        targetName = uniqueChildName(parent, originalName, child.isDirectory)
+                        existing = null
+                        renamed++
+                    } else {
+                        if (!existing.delete()) {
+                            throw IllegalStateException("Не удалось перезаписать ${ existing.name }")
+                        }
+                        existing = null
+                        overwritten++
+                    }
+                }
+                if (child.isDirectory) {
+                    val newDir = parent.createDirectory(targetName)
+                        ?: throw IllegalStateException("Не удалось создать папку $targetName")
+                    copyContents(child, newDir)
+                } else {
+                    val mime = mimeTypeFor(targetName)
+                    val newFile = parent.createFile(mime, targetName)
+                        ?: throw IllegalStateException("Не удалось создать файл $targetName")
+                    val input = child.inputStream()
+                    val output = contentResolver.openOutputStream(newFile.uri)
+                        ?: throw IllegalStateException("Не удалось открыть $targetName для записи")
+                    input.use { i -> output.use { o -> i.copyTo(o) } }
+                    written++
+                }
+            }
+        }
+        copyContents(sourceDir, root)
+        return mapOf(
+            "writtenFiles" to written,
+            "renamed" to renamed,
+            "overwritten" to overwritten
+        )
+    }
+
+    private fun uniqueChildName(parent: DocumentFile, desired: String, isDirectory: Boolean): String {
+        val dot = if (isDirectory) -1 else desired.lastIndexOf('.')
+        val stem = if (dot > 0) desired.substring(0, dot) else desired
+        val ext = if (dot > 0) desired.substring(dot) else ""
+        var counter = 2
+        while (true) {
+            val candidate = "$stem ($counter)$ext"
+            if (parent.findFile(candidate) == null) {
+                return candidate
+            }
+            counter++
+        }
+    }
+
+    private fun mimeTypeFor(name: String): String {
+        val dot = name.lastIndexOf('.')
+        if (dot <= 0 || dot == name.length - 1) return "application/octet-stream"
+        val ext = name.substring(dot + 1).lowercase()
+        return android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 }

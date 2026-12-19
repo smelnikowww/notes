@@ -155,6 +155,40 @@ class ArchiveToolService {
     );
   }
 
+  Future<ArchiveExtractionPlan> planExtractionWithConflictProbe({
+    required File archive,
+    required String? password,
+    required Future<List<String>> Function(List<String> filePaths)
+    findConflicts,
+  }) async {
+    final needsPassword = await backend.archiveNeedsPassword(archive: archive);
+    if (needsPassword && (password == null || password.isEmpty)) {
+      throw const ArchiveToolException(
+        ArchiveToolErrorCode.passwordRequired,
+        'Архив зашифрован — введите пароль.',
+      );
+    }
+    final effectivePassword = needsPassword ? password : null;
+    await backend.testArchive(archive: archive, password: effectivePassword);
+    final listing = await backend.inspectArchive(
+      archive: archive,
+      password: effectivePassword,
+    );
+    for (final entry in listing.entries) {
+      _validateEntryPath(entry.path);
+    }
+    final filePaths = listing.entries
+        .where((entry) => !entry.isDirectory)
+        .map((entry) => entry.path)
+        .toList();
+    final conflicts = await findConflicts(filePaths);
+    return ArchiveExtractionPlan(
+      needsPassword: needsPassword,
+      entryPaths: listing.entries.map((entry) => entry.path).toList(),
+      conflicts: conflicts,
+    );
+  }
+
   Future<ArchiveExtractionResult> extractArchive({
     required File archive,
     required Directory destinationDir,

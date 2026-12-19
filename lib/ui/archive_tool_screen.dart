@@ -1,7 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../app/app_controller.dart';
 import '../core/archive/archive_errors.dart';
@@ -33,6 +33,8 @@ class _ArchiveToolScreenState extends State<ArchiveToolScreen> {
 
   String? _archivePath;
   String? _destinationPath;
+  String? _destinationSafUri;
+  String? _destinationLabel;
   bool _archiveNeedsPassword = false;
   bool _obscureExtractPassword = true;
   bool _extracting = false;
@@ -209,19 +211,15 @@ class _ArchiveToolScreenState extends State<ArchiveToolScreen> {
   }
 
   Future<void> _pickDestination() async {
-    if (Platform.isAndroid) {
-      // SAF tree URIs are not writable as regular Dart files; use the app's
-      // public downloads directory that is accessible on Android.
-      final downloads = await getDownloadsDirectory();
-      final dir = downloads ?? await getApplicationDocumentsDirectory();
-      setState(() => _destinationPath = dir.path);
+    final picked = await widget.fileActions.pickDirectoryForExtraction();
+    if (picked == null) {
       return;
     }
-    final path = await widget.fileActions.pickDirectory();
-    if (path == null || path.isEmpty) {
-      return;
-    }
-    setState(() => _destinationPath = path);
+    setState(() {
+      _destinationPath = picked.path;
+      _destinationSafUri = picked.safUri;
+      _destinationLabel = picked.displayName;
+    });
   }
 
   Future<void> _extractArchive() async {
@@ -231,7 +229,9 @@ class _ArchiveToolScreenState extends State<ArchiveToolScreen> {
       return;
     }
     final destinationPath = _destinationPath;
-    if (destinationPath == null || destinationPath.isEmpty) {
+    final destinationSafUri = _destinationSafUri;
+    if ((destinationPath == null || destinationPath.isEmpty) &&
+        (destinationSafUri == null || destinationSafUri.isEmpty)) {
       _showMessage('Выберите папку для распаковки.');
       return;
     }
@@ -246,7 +246,67 @@ class _ArchiveToolScreenState extends State<ArchiveToolScreen> {
     setState(() => _extracting = true);
     try {
       final archive = File(archivePath);
-      final destination = Directory(destinationPath);
+      if (destinationSafUri != null && destinationSafUri.isNotEmpty) {
+        const fsChannel = MethodChannel('notes/fs');
+        final plan = await controller.archiveTool
+            .planExtractionWithConflictProbe(
+              archive: archive,
+              password: password,
+              findConflicts: (filePaths) async {
+                final result = await fsChannel.invokeListMethod<dynamic>(
+                  'findConflicts',
+                  {'uri': destinationSafUri, 'paths': filePaths},
+                );
+                return (result ?? const <dynamic>[])
+                    .map((entry) => entry.toString())
+                    .toList();
+              },
+            );
+        ArchiveConflictPolicy policy = ArchiveConflictPolicy.overwrite;
+        if (plan.hasConflicts) {
+          final chosen = await _askConflictPolicy(plan.conflicts);
+          if (chosen == null || chosen == ArchiveConflictPolicy.cancel) {
+            return;
+          }
+          policy = chosen;
+        }
+        final tempDir = Directory(
+          '${controller.service.tmpDir.path}/saf-extract-${DateTime.now().microsecondsSinceEpoch}',
+        );
+        try {
+          await controller.archiveTool.extractArchive(
+            archive: archive,
+            destinationDir: tempDir,
+            password: password,
+            policy: ArchiveConflictPolicy.overwrite,
+          );
+          final result = await fsChannel.invokeMethod<Map<dynamic, dynamic>>(
+            'copyDirectoryToTree',
+            {
+              'uri': destinationSafUri,
+              'sourcePath': tempDir.path,
+              'policy': policy == ArchiveConflictPolicy.rename
+                  ? 'rename'
+                  : 'overwrite',
+            },
+          );
+          final written = result?['writtenFiles'] ?? 0;
+          final renamed = result?['renamed'] ?? 0;
+          final overwritten = result?['overwritten'] ?? 0;
+          _showMessage(
+            'Распаковано файлов: $written'
+            '${renamed != 0 ? ', переименовано: $renamed' : ''}'
+            '${overwritten != 0 ? ', перезаписано: $overwritten' : ''}',
+          );
+        } finally {
+          if (await tempDir.exists()) {
+            await tempDir.delete(recursive: true);
+          }
+        }
+        return;
+      }
+
+      final destination = Directory(destinationPath!);
       final plan = await controller.archiveTool.planExtraction(
         archive: archive,
         destinationDir: destination,
@@ -488,9 +548,10 @@ class _ArchiveToolScreenState extends State<ArchiveToolScreen> {
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.folder_outlined),
                     title: Text(
-                      _destinationPath == null
-                          ? 'Папка не выбрана'
-                          : _destinationPath!,
+                      _destinationLabel ??
+                          _destinationPath ??
+                          _destinationSafUri ??
+                          'Папка не выбрана',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),

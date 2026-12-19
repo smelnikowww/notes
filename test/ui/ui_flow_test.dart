@@ -34,6 +34,9 @@ class _FakeFileActions implements FileActions {
   Future<String?> pickDirectory() async => null;
 
   @override
+  Future<PickedDirectory?> pickDirectoryForExtraction() async => null;
+
+  @override
   Future<String?> saveFile({
     required String suggestedName,
     required File source,
@@ -57,6 +60,15 @@ class _ArchiveFakeFileActions implements FileActions {
 
   @override
   Future<String?> pickDirectory() async => directoryToPick;
+
+  @override
+  Future<PickedDirectory?> pickDirectoryForExtraction() async {
+    final path = directoryToPick;
+    if (path == null) {
+      return null;
+    }
+    return PickedDirectory(path: path, displayName: 'dest');
+  }
 
   @override
   Future<String?> saveFile({

@@ -1,12 +1,24 @@
 import 'dart:io';
 
+import 'package:android_file_picker/android_file_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
+
+class PickedDirectory {
+  const PickedDirectory({this.path, this.safUri, required this.displayName});
+
+  final String? path;
+  final String? safUri;
+  final String displayName;
+
+  bool get isSaf => safUri != null;
+}
 
 abstract interface class FileActions {
   Future<String?> pickFileToImport();
   Future<List<String>?> pickFiles();
   Future<String?> pickDirectory();
+  Future<PickedDirectory?> pickDirectoryForExtraction();
   Future<String?> saveFile({
     required String suggestedName,
     required File source,
@@ -56,6 +68,47 @@ class PlatformFileActions implements FileActions {
   }
 
   @override
+  Future<PickedDirectory?> pickDirectoryForExtraction() async {
+    if (Platform.isAndroid) {
+      final uri = await FilePicker.pickDirectory(
+        dialogTitle: 'Выбрать папку',
+        androidOptions: const FilePickerAndroidOptions(
+          safOptions: AndroidSAFOptions(
+            grant: AndroidSAFGrant.lifetime,
+            accessMode: AndroidSAFAccessMode.readWrite,
+            persistGrant: true,
+          ),
+        ),
+      );
+      if (uri == null) {
+        return null;
+      }
+      final raw = uri.toString();
+      var displayName = 'Выбранная папка';
+      try {
+        final decoded = Uri.decodeComponent(raw);
+        final slash = decoded.lastIndexOf('/');
+        final candidate = slash == -1 ? decoded : decoded.substring(slash + 1);
+        final colon = candidate.lastIndexOf(':');
+        final clean = colon == -1 ? candidate : candidate.substring(colon + 1);
+        if (clean.isNotEmpty) {
+          displayName = clean;
+        }
+      } catch (_) {}
+      return PickedDirectory(safUri: raw, displayName: displayName);
+    }
+    final path = await pickDirectory();
+    if (path == null || path.isEmpty) {
+      return null;
+    }
+    final parts = path.replaceAll(r'\', '/').split('/');
+    return PickedDirectory(
+      path: path,
+      displayName: parts.where((p) => p.isNotEmpty).lastOrNull ?? path,
+    );
+  }
+
+  @override
   Future<String?> saveFile({
     required String suggestedName,
     required File source,
@@ -80,15 +133,22 @@ class PlatformFileActions implements FileActions {
     if (uri == null) {
       return null;
     }
-    return displaySavedLocation(uri);
+    return displaySavedLocation(uri, suggestedName: suggestedName);
   }
 }
 
 /// Converts a file URI to a readable local path so Cyrillic/Unicode names are
 /// shown as text rather than percent-encoded (%D0%97...) in notifications.
-String displaySavedLocation(Uri uri) {
+String displaySavedLocation(Uri uri, {String? suggestedName}) {
   if (uri.scheme == 'file') {
     return uri.toFilePath();
   }
-  return uri.toString();
+  if (suggestedName != null && suggestedName.isNotEmpty) {
+    return suggestedName;
+  }
+  try {
+    return Uri.decodeComponent(uri.toString());
+  } catch (_) {
+    return uri.toString();
+  }
 }
