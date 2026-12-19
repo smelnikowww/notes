@@ -46,7 +46,7 @@ class NotesWorkspace {
 
   final Directory root;
   NotesConfig _config;
-  final String _readme;
+  String _readme;
   final Map<String, String> _notes;
 
   NotesConfig get config => _config;
@@ -92,14 +92,20 @@ class NotesWorkspace {
 
     final readmeFile = File('${root.path}/${ArchiveLayout.readmeFileName}');
     final configFile = File('${root.path}/${ArchiveLayout.configFileName}');
-    if (!await readmeFile.exists()) {
-      if (createIfMissing) {
+    final readmeType = await FileSystemEntity.type(readmeFile.path);
+    if (readmeType == FileSystemEntityType.directory) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.ioFailure,
+        'README.md должен быть файлом, а не каталогом.',
+      );
+    }
+    if (readmeType == FileSystemEntityType.notFound) {
+      await AtomicFile.writeString(readmeFile, defaultArchiveReadme);
+    } else {
+      final readmeBytes = await readmeFile.readAsBytes();
+      final currentReadme = utf8.decode(readmeBytes, allowMalformed: true);
+      if (currentReadme != defaultArchiveReadme) {
         await AtomicFile.writeString(readmeFile, defaultArchiveReadme);
-      } else {
-        throw const WorkspaceException(
-          WorkspaceErrorCode.readmeMissing,
-          'В архиве отсутствует README.md.',
-        );
       }
     }
     if (!await configFile.exists()) {
@@ -116,7 +122,7 @@ class NotesWorkspace {
       }
     }
 
-    final readme = await readmeFile.readAsString();
+    const readme = defaultArchiveReadme;
     final NotesConfig config;
     try {
       config = NotesConfig.parse(await configFile.readAsString());
@@ -454,6 +460,7 @@ class NotesWorkspace {
     File targetArchive,
     String password,
   ) async {
+    await _syncReadme();
     await _persistConfig();
     return archiveService.createVerifiedArchive(
       sourceDir: root,
@@ -474,6 +481,28 @@ class NotesWorkspace {
       password: password,
     );
     return load(destination);
+  }
+
+  Future<void> _syncReadme() async {
+    final readmeFile = File('${root.path}/${ArchiveLayout.readmeFileName}');
+    final type = await FileSystemEntity.type(readmeFile.path);
+    if (type == FileSystemEntityType.directory) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.ioFailure,
+        'README.md должен быть файлом, а не каталогом.',
+      );
+    }
+    var current = '';
+    if (type == FileSystemEntityType.file) {
+      current = utf8.decode(
+        await readmeFile.readAsBytes(),
+        allowMalformed: true,
+      );
+    }
+    if (current != defaultArchiveReadme) {
+      await AtomicFile.writeString(readmeFile, defaultArchiveReadme);
+    }
+    _readme = defaultArchiveReadme;
   }
 
   Future<void> _persistConfig() async {

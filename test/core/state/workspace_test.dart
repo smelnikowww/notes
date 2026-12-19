@@ -206,7 +206,7 @@ void main() {
     },
   );
 
-  test('reports missing README and invalid config', () async {
+  test('reports invalid config and restores missing README', () async {
     final root = Directory('${tempDir.path}/state');
     await NotesWorkspace.createEmpty(root);
     File('${root.path}/config.json').writeAsStringSync('{bad json');
@@ -224,16 +224,112 @@ void main() {
     File('${root.path}/config.json')
         .writeAsStringSync('{"schemaVersion":1,"order":[],"attachments":{}}');
     File('${root.path}/README.md').deleteSync();
-    await expectLater(
-      NotesWorkspace.load(root),
-      throwsA(
-        isA<WorkspaceException>().having(
-          (e) => e.code,
-          'code',
-          WorkspaceErrorCode.readmeMissing,
-        ),
-      ),
+    final restored = await NotesWorkspace.load(root);
+    expect(restored.readme, defaultArchiveReadme);
+    expect(
+      File('${root.path}/README.md').readAsStringSync(),
+      defaultArchiveReadme,
     );
+  });
+
+  group('README synchronization', () {
+    Future<Directory> makeState(String name) async {
+      final root = Directory('${tempDir.path}/$name');
+      await NotesWorkspace.createEmpty(root);
+      await File('${root.path}/Заметка.txt').writeAsString('текст заметки');
+      File('${root.path}/config.json').writeAsStringSync(
+        '{"schemaVersion":1,"order":["Заметка.txt"],"attachments":{}}',
+      );
+      return root;
+    }
+
+    test(
+      'replaces outdated or arbitrary README and keeps notes/config',
+      () async {
+        final root = await makeState('replace-old');
+        File('${root.path}/README.md')
+            .writeAsStringSync('# Старый README\nстарый текст');
+        final ws = await NotesWorkspace.load(root);
+        expect(ws.readme, defaultArchiveReadme);
+        expect(ws.readNote('Заметка.txt'), 'текст заметки');
+        expect(ws.orderedNotes, ['Заметка.txt']);
+        expect(
+          File('${root.path}/README.md').readAsStringSync(),
+          defaultArchiveReadme,
+        );
+        final leftovers = root
+            .listSync()
+            .map((entity) => entity.path.split(Platform.pathSeparator).last)
+            .where((name) => name.contains('.tmp-'));
+        expect(leftovers, isEmpty);
+      },
+    );
+
+    test('replaces empty, whitespace-only, CRLF and BOM READMEs', () async {
+      final variants = <String, List<int>>{
+        'empty': const [],
+        'whitespace': '   \n\t \n'.codeUnits,
+        'crlf': defaultArchiveReadme.replaceAll('\n', '\r\n').codeUnits,
+        'bom': [0xEF, 0xBB, 0xBF, ...defaultArchiveReadme.codeUnits],
+        'invalid-utf8': [0xFF, 0xFE, 0x00, 0x01, 0x02],
+      };
+      var index = 0;
+      for (final entry in variants.entries) {
+        final root = await makeState('variant-${index++}');
+        await File('${root.path}/README.md').writeAsBytes(entry.value);
+        final ws = await NotesWorkspace.load(root);
+        expect(ws.readme, defaultArchiveReadme, reason: entry.key);
+        expect(
+          await File('${root.path}/README.md').readAsString(),
+          defaultArchiveReadme,
+          reason: entry.key,
+        );
+        expect(ws.readNote('Заметка.txt'), 'текст заметки', reason: entry.key);
+      }
+    });
+
+    test('replaces very large outdated README', () async {
+      final root = await makeState('large-readme');
+      final large = 'старый README\n' * 20000;
+      File('${root.path}/README.md').writeAsStringSync(large);
+      final ws = await NotesWorkspace.load(root);
+      expect(ws.readme, defaultArchiveReadme);
+      expect(
+        File('${root.path}/README.md').readAsStringSync(),
+        defaultArchiveReadme,
+      );
+    });
+
+    test(
+      'keeps matching README untouched and does not create temp files',
+      () async {
+        final root = await makeState('matching');
+        final file = File('${root.path}/README.md');
+        final before = file.statSync().modified;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        final ws = await NotesWorkspace.load(root);
+        expect(ws.readme, defaultArchiveReadme);
+        expect(file.readAsStringSync(), defaultArchiveReadme);
+        expect(file.statSync().modified, before);
+      },
+    );
+
+    test('README directory is rejected with clear io error', () async {
+      final root = await makeState('readme-dir');
+      final readme = File('${root.path}/README.md');
+      await readme.delete();
+      await Directory(readme.path).create();
+      await expectLater(
+        NotesWorkspace.load(root),
+        throwsA(
+          isA<WorkspaceException>().having(
+            (e) => e.code,
+            'code',
+            WorkspaceErrorCode.ioFailure,
+          ),
+        ),
+      );
+    });
   });
 
   test(

@@ -5,6 +5,7 @@ import 'package:notes/core/archive/archive_errors.dart';
 import 'package:notes/core/archive/archive_service.dart';
 import 'package:notes/core/archive/seven_zip_locator.dart';
 import 'package:notes/core/archive/seven_zip.dart';
+import 'package:notes/core/state/default_readme.dart';
 import 'package:notes/core/state/workspace.dart';
 
 void main() {
@@ -50,11 +51,23 @@ void main() {
       'Roundtrip-Password-2026!',
     );
 
+    // Simulate an outdated README written externally after load.
+    File('${workspace.root.path}/README.md').writeAsStringSync('старый README');
+    await workspace.saveToArchive(
+      archiveService,
+      archive,
+      'Roundtrip-Password-2026!',
+    );
+    final extractedDir = Directory('${tempDir.path}/extracted');
     final extracted = await NotesWorkspace.loadFromArchive(
       archiveService,
       archive: archive,
-      destination: Directory('${tempDir.path}/extracted'),
+      destination: extractedDir,
       password: 'Roundtrip-Password-2026!',
+    );
+    expect(
+      File('${extractedDir.path}/README.md').readAsStringSync(),
+      defaultArchiveReadme,
     );
 
     expect(extracted.orderedNotes, ['Первая.txt', 'Вторая.txt']);
