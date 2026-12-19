@@ -78,6 +78,37 @@ class BridgeInstrumentedTest {
         )
     }
 
+
+    @Test
+    fun sevenZipJniCreatesAndExtractsPlainArchive() {
+        val root = newDir("7z-plain")
+        val source = File(root, "note.txt").apply { writeText("plain content") }
+        val archive = File(root, "plain.7z")
+
+        val create = run7z(
+            arrayOf("a", "-t7z", "-y", archive.absolutePath, source.absolutePath),
+            null,
+        )
+        assertEquals("create stderr=${create[2]} out=${create[1]}", "0", create[0])
+        assertTrue(archive.exists())
+
+        val test = run7z(arrayOf("t", "-t7z", "-y", archive.absolutePath), null)
+        assertEquals("test stderr=${test[2]} out=${test[1]}", "0", test[0])
+
+        val list = run7z(arrayOf("l", "-slt", "-t7z", "-y", archive.absolutePath), null)
+        assertEquals("list stderr=${list[2]} out=${list[1]}", "0", list[0])
+        assertTrue(list[1].contains("Path = note.txt"))
+        assertFalse(list[1].contains("7zAES"))
+
+        val outDir = File(root, "out").apply { mkdirs() }
+        val extract = run7z(
+            arrayOf("x", "-t7z", "-y", "-o${outDir.absolutePath}", archive.absolutePath),
+            null,
+        )
+        assertEquals("extract stderr=${extract[2]} out=${extract[1]}", "0", extract[0])
+        assertEquals("plain content", File(outDir, "note.txt").readText())
+    }
+
     private fun repoArgs(repoDir: File, token: String = ""): MutableMap<String, Any?> {
         return mutableMapOf(
             "repoDir" to repoDir.absolutePath,

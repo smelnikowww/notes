@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
 import '../core/editor/search.dart';
+import '../core/editor/markdown_text_controller.dart';
+import '../core/editor/text_formatting.dart';
 import '../core/editor/text_history.dart';
 import '../core/state/attachment_names.dart';
 import '../core/state/note_name.dart';
@@ -27,9 +29,10 @@ class EditorScreen extends StatefulWidget {
 }
 
 class _EditorScreenState extends State<EditorScreen> {
-  final _textController = TextEditingController();
+  final _textController = MarkdownTextController();
   final _editorScrollController = ScrollController();
   final _history = TextHistory();
+  final _editorFocusNode = FocusNode();
   final _searchController = TextEditingController();
   Timer? _draftTimer;
   String _savedContent = '';
@@ -57,20 +60,13 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _onTextSelectionChanged() {
-    final selection = _textController.selection;
-    final length = _textController.text.length;
-    if (!selection.isValid ||
-        selection.baseOffset < length ||
-        selection.extentOffset < length) {
-      return;
+    if (mounted) {
+      setState(() {});
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_editorScrollController.hasClients) {
-        return;
+      if (mounted) {
+        _syncCaretToEndIfNeeded();
       }
-      _editorScrollController.jumpTo(
-        _editorScrollController.position.maxScrollExtent,
-      );
     });
   }
 
@@ -130,6 +126,7 @@ class _EditorScreenState extends State<EditorScreen> {
     controller.removeListener(_onControllerChanged);
     _textController.removeListener(_onTextSelectionChanged);
     _editorScrollController.dispose();
+    _editorFocusNode.dispose();
     _draftTimer?.cancel();
     if (_loaded && _textController.text != _savedContent) {
       unawaited(
@@ -203,6 +200,42 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     final text = _history.redo();
     _applyHistoryText(text);
+  }
+
+  void _applyFormat(TextFormat format) {
+    final value = _textController.value;
+    final result = TextFormatting.apply(value.text, value.selection, format);
+    if (result.text == value.text && result.selection == value.selection) {
+      return;
+    }
+    _textController.value = TextEditingValue(
+      text: result.text,
+      selection: result.selection,
+    );
+    _history.recordChange(result.text);
+    _recalculateSearch();
+    _scheduleDraftSave(result.text);
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _editorFocusNode.requestFocus();
+        _syncCaretToEndIfNeeded();
+      }
+    });
+  }
+
+  void _syncCaretToEndIfNeeded() {
+    final selection = _textController.selection;
+    final length = _textController.text.length;
+    if (!selection.isValid ||
+        selection.baseOffset < length ||
+        selection.extentOffset < length ||
+        !_editorScrollController.hasClients) {
+      return;
+    }
+    _editorScrollController.jumpTo(
+      _editorScrollController.position.maxScrollExtent,
+    );
   }
 
   void _applyHistoryText(String text) {
@@ -461,6 +494,128 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  Widget _buildFormattingToolbar(BuildContext context) {
+    final text = _textController.text;
+    final selection = _textController.selection;
+    bool active(TextFormat format) =>
+        TextFormatting.isActive(text, selection, format);
+
+    Widget headingButton(
+      String label,
+      TextFormat format,
+      String tooltip,
+      Key key,
+    ) {
+      final isActive = active(format);
+      return Tooltip(
+        message: tooltip,
+        child: TextButton(
+          key: key,
+          onPressed: () => _applyFormat(format),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(36, 34),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            backgroundColor: isActive ? const Color(0xFFE8EBEF) : null,
+            foregroundColor: isActive
+                ? const Color(0xFF202020)
+                : const Color(0xFF555555),
+            textStyle: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+          child: Text(label),
+        ),
+      );
+    }
+
+    Widget styleButton(
+      IconData icon,
+      TextFormat format,
+      String tooltip,
+      Key key,
+    ) {
+      final isActive = active(format);
+      return IconButton(
+        key: key,
+        tooltip: tooltip,
+        onPressed: () => _applyFormat(format),
+        icon: Icon(icon, size: 20),
+        color: isActive ? const Color(0xFFD94F3D) : const Color(0xFF555555),
+        visualDensity: VisualDensity.compact,
+        constraints: const BoxConstraints(minWidth: 36, minHeight: 34),
+      );
+    }
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xFFF7F7F7),
+        border: Border(bottom: BorderSide(color: Color(0xFFE6E6E6))),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: Row(
+          children: [
+            headingButton(
+              'H1',
+              TextFormat.h1,
+              'Заголовок 1',
+              const ValueKey('format-h1'),
+            ),
+            headingButton(
+              'H2',
+              TextFormat.h2,
+              'Заголовок 2',
+              const ValueKey('format-h2'),
+            ),
+            const SizedBox(
+              height: 22,
+              child: VerticalDivider(width: 12, color: Color(0xFFDDDDDD)),
+            ),
+            styleButton(
+              Icons.format_bold,
+              TextFormat.bold,
+              'Жирный',
+              const ValueKey('format-bold'),
+            ),
+            styleButton(
+              Icons.format_italic,
+              TextFormat.italic,
+              'Курсив',
+              const ValueKey('format-italic'),
+            ),
+            styleButton(
+              Icons.format_underlined,
+              TextFormat.underline,
+              'Подчёркнутый',
+              const ValueKey('format-underline'),
+            ),
+            styleButton(
+              Icons.format_strikethrough,
+              TextFormat.strikethrough,
+              'Зачёркнутый',
+              const ValueKey('format-strikethrough'),
+            ),
+            const SizedBox(
+              height: 22,
+              child: VerticalDivider(width: 12, color: Color(0xFFDDDDDD)),
+            ),
+            styleButton(
+              Icons.format_list_bulleted,
+              TextFormat.bulletList,
+              'Маркированный список',
+              const ValueKey('format-list'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildEditorArea(
     BuildContext context,
     BoxConstraints constraints, {
@@ -519,9 +674,22 @@ class _EditorScreenState extends State<EditorScreen> {
       forceStrutHeight: true,
     );
     final lineHeights = <double>[];
+    var inlineState = const MarkdownInlineState();
     for (final line in lines) {
+      final TextSpan span;
+      if (line.isEmpty) {
+        span = TextSpan(text: ' ', style: editorStyle);
+      } else {
+        final rendered = buildMarkdownLineSpansWithState(
+          line,
+          editorStyle,
+          inlineState,
+        );
+        inlineState = rendered.state;
+        span = TextSpan(style: editorStyle, children: rendered.spans);
+      }
       final painter = TextPainter(
-        text: TextSpan(text: line.isEmpty ? ' ' : line, style: editorStyle),
+        text: span,
         textDirection: TextDirection.ltr,
         textScaler: textScaler,
         strutStyle: strutStyle,
@@ -533,6 +701,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
     final editorTextField = TextField(
       controller: _textController,
+      focusNode: _editorFocusNode,
       autofocus: false,
       maxLines: null,
       cursorWidth: 2.0,
@@ -626,13 +795,80 @@ class _EditorScreenState extends State<EditorScreen> {
       );
     }
 
+    final hasDecorations = lines.any(
+      (line) => isMarkdownHorizontalRule(line) || isMarkdownListItem(line),
+    );
+    Widget editorWidget = editorTextField;
+    if (hasDecorations) {
+      final decorationBoxes = <Widget>[];
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        if (isMarkdownHorizontalRule(line)) {
+          decorationBoxes.add(
+            SizedBox(
+              key: ValueKey('horizontal-rule-$i'),
+              height: lineHeights[i],
+              child: Center(
+                child: Container(height: 1.5, color: const Color(0xFF444444)),
+              ),
+            ),
+          );
+        } else if (isMarkdownListItem(line)) {
+          decorationBoxes.add(
+            SizedBox(
+              key: ValueKey('list-bullet-$i'),
+              height: lineHeights[i],
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: Text(
+                  '•',
+                  style: TextStyle(
+                    fontSize: 16,
+                    height: lineHeight / textScaler.scale(16),
+                    color: const Color(0xFF555555),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          );
+        } else {
+          decorationBoxes.add(SizedBox(height: lineHeights[i]));
+        }
+      }
+      editorWidget = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ClipRect(
+                child: OverflowBox(
+                  alignment: Alignment.topLeft,
+                  minWidth: editorWidth,
+                  maxWidth: editorWidth,
+                  minHeight: 0,
+                  maxHeight: double.infinity,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: decorationBoxes,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          editorTextField,
+        ],
+      );
+    }
+
     final rowContent = Padding(
       padding: const EdgeInsets.symmetric(horizontal: horizontalMargin),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (showLineNumbers) ...[gutter!, SizedBox(width: gap)],
-          Expanded(child: editorTextField),
+          Expanded(child: editorWidget),
         ],
       ),
     );
@@ -706,6 +942,7 @@ class _EditorScreenState extends State<EditorScreen> {
       ),
       body: Column(
         children: [
+          _buildFormattingToolbar(context),
           if (_searchVisible)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),

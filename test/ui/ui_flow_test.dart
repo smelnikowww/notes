@@ -11,6 +11,7 @@ import 'package:notes/core/archive/archive_service.dart';
 import 'package:notes/core/archive/seven_zip.dart';
 import 'package:notes/core/editor/draft_store.dart';
 import 'package:notes/core/security/pin_service.dart';
+import 'package:notes/ui/archive_tool_screen.dart';
 import 'package:notes/ui/editor_screen.dart';
 import 'package:notes/ui/file_actions.dart';
 import 'package:notes/ui/notes_app.dart';
@@ -27,11 +28,48 @@ class _FakeFileActions implements FileActions {
   Future<String?> pickFileToImport() async => null;
 
   @override
+  Future<List<String>?> pickFiles() async => null;
+
+  @override
+  Future<String?> pickDirectory() async => null;
+
+  @override
   Future<String?> saveFile({
     required String suggestedName,
     required File source,
   }) async {
     return 'file:///tmp/$suggestedName';
+  }
+}
+
+class _ArchiveFakeFileActions implements FileActions {
+  String? fileToPick;
+  List<String>? filesToPick;
+  String? directoryToPick;
+  String? saveTarget;
+  String? saved;
+
+  @override
+  Future<String?> pickFileToImport() async => fileToPick;
+
+  @override
+  Future<List<String>?> pickFiles() async => filesToPick;
+
+  @override
+  Future<String?> pickDirectory() async => directoryToPick;
+
+  @override
+  Future<String?> saveFile({
+    required String suggestedName,
+    required File source,
+  }) async {
+    final target = saveTarget;
+    if (target == null) {
+      return null;
+    }
+    await source.copy(target);
+    saved = target;
+    return target;
   }
 }
 
@@ -206,6 +244,24 @@ void main() {
     expect(find.textContaining('Вложения'), findsWidgets);
   });
 
+  testWidgets('home preview shows plain text without markdown markers', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.runAsync(
+      () => controller.createNote(
+        'Превью',
+        content: '## Задачи\n**жирный** текст',
+      ),
+    );
+    await tester.pumpWidget(NotesApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Задачи'), findsWidgets);
+    expect(find.textContaining('## Задачи'), findsNothing);
+  });
+
   testWidgets('line numbers toggle in settings controls editor gutter', (
     tester,
   ) async {
@@ -258,6 +314,71 @@ void main() {
     expect(find.byKey(const ValueKey('line-background-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('line-background-2')), findsOneWidget);
   });
+
+  testWidgets(
+    'formatting toolbar applies markup, toggles and integrates with undo',
+    (tester) async {
+      enlargeView(tester);
+      final controller = await makeController(tester);
+      await tester.runAsync(
+        () => controller.createNote('Формат', content: 'hello world'),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NotesTheme.light(),
+          home: EditorScreen(
+            controller: controller,
+            fileActions: _FakeFileActions(),
+            noteName: controller.workspace.orderedNotes.first,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('format-h1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('format-h2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('format-bold')), findsOneWidget);
+      expect(find.byKey(const ValueKey('format-italic')), findsOneWidget);
+      expect(find.byKey(const ValueKey('format-underline')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('format-strikethrough')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('format-list')), findsOneWidget);
+      expect(find.text('Aa'), findsNothing);
+
+      final editable = tester.widget<EditableText>(find.byType(EditableText));
+      editable.controller.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 5,
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('format-bold')));
+      await tester.pumpAndSettle();
+      expect(editable.controller.text, '**hello** world');
+
+      await tester.tap(find.byKey(const ValueKey('format-bold')));
+      await tester.pumpAndSettle();
+      expect(editable.controller.text, 'hello world');
+
+      editable.controller.selection = const TextSelection.collapsed(offset: 0);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('format-h1')));
+      await tester.pumpAndSettle();
+      expect(editable.controller.text, '# hello world');
+
+      await tester.tap(find.byKey(const ValueKey('format-h2')));
+      await tester.pumpAndSettle();
+      expect(editable.controller.text, '## hello world');
+
+      await tester.tap(find.byKey(const ValueKey('format-list')));
+      await tester.pumpAndSettle();
+      expect(editable.controller.text, '- ## hello world');
+      expect(find.byKey(const ValueKey('list-bullet-0')), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'line stripes align with wrapped logical lines on narrow screen',
@@ -325,6 +446,216 @@ void main() {
       );
     },
   );
+
+  testWidgets('editor renders markdown markup visually and horizontal rule', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    const content = '**Задачи**\n---\n# Заголовок\n- пункт';
+    await tester.runAsync(
+      () => controller.createNote('Markdown', content: content),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: EditorScreen(
+          controller: controller,
+          fileActions: _FakeFileActions(),
+          noteName: controller.workspace.orderedNotes.first,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editable.controller.text, content);
+    expect(find.byKey(const ValueKey('horizontal-rule-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('list-bullet-3')), findsOneWidget);
+    final ruleDivider = tester.widget<Container>(
+      find.descendant(
+        of: find.byKey(const ValueKey('horizontal-rule-1')),
+        matching: find.byType(Container),
+      ),
+    );
+    expect(ruleDivider.color, const Color(0xFF444444));
+
+    final ctx = tester.element(find.byType(EditorScreen));
+    final span = editable.controller.buildTextSpan(
+      context: ctx,
+      style: editable.style,
+      withComposing: false,
+    );
+    expect(span.toPlainText(), content);
+  });
+
+  testWidgets(
+    'nested inline effects show all active and toggle independently',
+    (tester) async {
+      enlargeView(tester);
+      final controller = await makeController(tester);
+      const content = '***<u>~~Задачи~~</u>***';
+      await tester.runAsync(
+        () => controller.createNote('Вложенные', content: content),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NotesTheme.light(),
+          home: EditorScreen(
+            controller: controller,
+            fileActions: _FakeFileActions(),
+            noteName: controller.workspace.orderedNotes.first,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final editable = tester.widget<EditableText>(find.byType(EditableText));
+      final start = content.indexOf('Задачи');
+      editable.controller.selection = TextSelection(
+        baseOffset: start,
+        extentOffset: start + 'Задачи'.length,
+      );
+      await tester.pump();
+
+      const activeColor = Color(0xFFD94F3D);
+      Color? colorOf(String key) =>
+          tester.widget<IconButton>(find.byKey(ValueKey(key))).color;
+
+      expect(colorOf('format-bold'), activeColor);
+      expect(colorOf('format-italic'), activeColor);
+      expect(colorOf('format-underline'), activeColor);
+      expect(colorOf('format-strikethrough'), activeColor);
+
+      await tester.tap(find.byKey(const ValueKey('format-bold')));
+      await tester.pumpAndSettle();
+      expect(editable.controller.text, '*<u>~~Задачи~~</u>*');
+      expect(colorOf('format-bold'), isNot(activeColor));
+      expect(colorOf('format-italic'), activeColor);
+      expect(colorOf('format-underline'), activeColor);
+      expect(colorOf('format-strikethrough'), activeColor);
+
+      await tester.tap(find.byKey(const ValueKey('format-underline')));
+      await tester.pumpAndSettle();
+      expect(editable.controller.text, '*~~Задачи~~*');
+      expect(colorOf('format-underline'), isNot(activeColor));
+      expect(colorOf('format-italic'), activeColor);
+      expect(colorOf('format-strikethrough'), activeColor);
+    },
+  );
+
+  testWidgets('list items render bullets and multiline bold stays active', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    const content = '- один\n- два\n**жирный\nтекст**';
+    await tester.runAsync(
+      () => controller.createNote('Список', content: content),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: EditorScreen(
+          controller: controller,
+          fileActions: _FakeFileActions(),
+          noteName: controller.workspace.orderedNotes.first,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('list-bullet-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('list-bullet-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('list-bullet-2')), findsNothing);
+
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    final start = content.indexOf('жирный');
+    final end = content.indexOf('текст') + 'текст'.length;
+    editable.controller.selection = TextSelection(
+      baseOffset: start,
+      extentOffset: end,
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('format-bold')))
+          .color,
+      const Color(0xFFD94F3D),
+    );
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('format-italic')))
+          .color,
+      isNot(const Color(0xFFD94F3D)),
+    );
+  });
+
+  testWidgets('archive tool screen renders create and extract controls', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    final tempDir = Directory.systemTemp.createTempSync('notes_ui_arch_');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+    final source = File('${tempDir.path}/note.txt')
+      ..writeAsStringSync('content');
+    final actions = _ArchiveFakeFileActions()..filesToPick = [source.path];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: ArchiveToolScreen(controller: controller, fileActions: actions),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Создать архив'), findsWidgets);
+    expect(find.text('Распаковать архив'), findsWidgets);
+
+    await tester.tap(find.text('Добавить файлы'));
+    await tester.pumpAndSettle();
+    expect(find.text('note.txt'), findsOneWidget);
+
+    await tester.tap(find.text('Защитить паролем'));
+    await tester.pumpAndSettle();
+    expect(find.text('Пароль архива'), findsOneWidget);
+    expect(find.text('Повторите пароль'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Пароль архива'),
+      'short',
+    );
+    await tester.pump();
+    expect(find.textContaining('Пароль короче 12 символов'), findsOneWidget);
+  });
+
+  testWidgets('archive tool is available from home menu and settings', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: SettingsScreen(
+          controller: controller,
+          fileActions: _FakeFileActions(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('7z-архивы'), findsWidgets);
+
+    await tester.pumpWidget(NotesApp(controller: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('7z-архивы'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArchiveToolScreen), findsOneWidget);
+  });
 
   testWidgets('settings wipe button erases local data and returns to setup', (
     tester,

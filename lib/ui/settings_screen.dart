@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
 import 'backup_helper.dart';
+import 'archive_tool_screen.dart';
 import 'file_actions.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -266,6 +267,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: controller.busy
                     ? null
                     : (value) => controller.setAlternateLineBackgrounds(value),
+              ),
+              const Divider(),
+              const _SectionHeader('7z-архивы'),
+              ListTile(
+                leading: const Icon(Icons.archive_outlined),
+                title: const Text('7z-архивы'),
+                subtitle: const Text(
+                  'Создать архив из файлов или папок либо распаковать 7z-архив',
+                ),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ArchiveToolScreen(
+                        controller: controller,
+                        fileActions: widget.fileActions,
+                      ),
+                    ),
+                  );
+                },
               ),
               const Divider(),
               const _SectionHeader('Git'),

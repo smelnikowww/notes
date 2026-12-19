@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/app/notes_service.dart';
+import '../core/archive/archive_tool_service.dart';
 import '../core/archive/archive_errors.dart';
 import '../core/editor/draft_store.dart';
 import '../core/security/pin_service.dart';
@@ -46,6 +47,10 @@ class AppController extends ChangeNotifier {
   SyncSnapshot? get remoteSnapshot => _remoteSnapshot;
   SyncSnapshot? get conflictSnapshot => _conflictSnapshot;
   bool get showPullPrompt => _showPullPrompt;
+  ArchiveToolService get archiveTool => service.archiveTool;
+
+  String archiveErrorMessage(ArchiveException error) =>
+      _archiveErrorText(error);
   LocalSettings get settings => service.settings;
   NotesWorkspace get workspace => service.workspace;
 

@@ -5,6 +5,8 @@ import '../archive/archive_layout.dart';
 import '../archive/archive_models.dart';
 import '../archive/android_seven_zip.dart';
 import '../archive/archive_service.dart';
+import '../archive/archive_tool_service.dart';
+import '../archive/seven_zip_backend.dart';
 import '../archive/seven_zip.dart';
 import '../archive/seven_zip_locator.dart';
 import '../security/pin_service.dart';
@@ -59,6 +61,7 @@ class NotesService {
     required this.settingsStore,
     required this.git,
     required this.archiveService,
+    required this.archiveBackend,
     required this.vault,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
@@ -67,6 +70,7 @@ class NotesService {
   final LocalSettingsStore settingsStore;
   final GitOperations git;
   final ArchiveService archiveService;
+  final SevenZipBackend archiveBackend;
   final SecretVault vault;
   final DateTime Function() _clock;
 
@@ -90,20 +94,18 @@ class NotesService {
     }
     final gitClient =
         git ?? (Platform.isAndroid ? AndroidJGitClient() : GitClient());
-    final archive =
-        archiveService ??
-        ArchiveService(
-          Platform.isAndroid
-              ? AndroidSevenZipService()
-              : SevenZipService(
-                  executable: SevenZipLocator.forCurrentProcess().locate(),
-                ),
-        );
+    final backend = Platform.isAndroid
+        ? AndroidSevenZipService()
+        : SevenZipService(
+            executable: SevenZipLocator.forCurrentProcess().locate(),
+          );
+    final archive = archiveService ?? ArchiveService(backend);
     return NotesService(
       appDataDir: appDataDir,
       settingsStore: settingsStore,
       git: gitClient,
       archiveService: archive,
+      archiveBackend: backend,
       vault: vault ?? SecureStorageVault(),
       clock: clock,
     );
@@ -114,6 +116,9 @@ class NotesService {
   Directory get stateDir => Directory('${appDataDir.path}/state');
   Directory get draftsDir => Directory('${appDataDir.path}/drafts');
   Directory get tmpDir => Directory('${appDataDir.path}/tmp');
+  ArchiveToolService get archiveTool =>
+      ArchiveToolService(backend: archiveBackend, tempRoot: tmpDir);
+
   File get repoArchiveFile =>
       File('${repoDir.path}/${ArchiveLayout.defaultArchiveName}');
 

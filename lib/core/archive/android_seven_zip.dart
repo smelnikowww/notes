@@ -90,11 +90,58 @@ class AndroidSevenZipService implements SevenZipBackend {
   }
 
   @override
-  Future<void> testArchive({
-    required File archive,
-    required String password,
+  Future<void> createArchiveFromPaths({
+    required List<String> sourcePaths,
+    required File outputFile,
+    String? password,
   }) async {
-    _validatePassword(password);
+    if (sourcePaths.isEmpty) {
+      throw const ArchiveException(
+        ArchiveErrorCode.ioFailure,
+        'No source paths were provided.',
+      );
+    }
+    if (password != null) {
+      _validatePassword(password);
+    }
+    for (final path in sourcePaths) {
+      final type = await FileSystemEntity.type(path);
+      if (type == FileSystemEntityType.notFound) {
+        throw ArchiveException(
+          ArchiveErrorCode.ioFailure,
+          'Source path does not exist: $path',
+        );
+      }
+    }
+    await outputFile.parent.create(recursive: true);
+    final output = await _execute([
+      'a',
+      '-t7z',
+      if (password != null) ...['-p', '-mhe=on'],
+      '-y',
+      outputFile.absolute.path,
+      ...sourcePaths,
+    ], password: password);
+    if (output.exitCode != 0) {
+      throw ArchiveException(
+        ArchiveErrorCode.processFailed,
+        '7z failed to create archive (exit ${output.exitCode}).',
+        cause: _diagnostics(output),
+      );
+    }
+    if (!await outputFile.exists()) {
+      throw const ArchiveException(
+        ArchiveErrorCode.ioFailure,
+        '7z reported success but archive file is missing.',
+      );
+    }
+  }
+
+  @override
+  Future<void> testArchive({required File archive, String? password}) async {
+    if (password != null) {
+      _validatePassword(password);
+    }
     await _ensureArchiveExists(archive);
     final output = await _execute([
       't',
@@ -114,9 +161,11 @@ class AndroidSevenZipService implements SevenZipBackend {
   @override
   Future<ArchiveListing> inspectArchive({
     required File archive,
-    required String password,
+    String? password,
   }) async {
-    _validatePassword(password);
+    if (password != null) {
+      _validatePassword(password);
+    }
     await _ensureArchiveExists(archive);
     final output = await _execute([
       'l',
@@ -139,9 +188,11 @@ class AndroidSevenZipService implements SevenZipBackend {
   Future<void> extractArchive({
     required File archive,
     required Directory destination,
-    required String password,
+    String? password,
   }) async {
-    _validatePassword(password);
+    if (password != null) {
+      _validatePassword(password);
+    }
     await _ensureArchiveExists(archive);
     await destination.create(recursive: true);
     final listing = await inspectArchive(archive: archive, password: password);
@@ -208,6 +259,39 @@ class AndroidSevenZipService implements SevenZipBackend {
       nonEmptyFileCount: listing.nonEmptyFiles.length,
       methods: listing.allMethods,
     );
+  }
+
+  @override
+  Future<VerificationReport> verifyPlainArchive({required File archive}) async {
+    await _ensureArchiveExists(archive);
+    await testArchive(archive: archive, password: null);
+    final listing = await inspectArchive(archive: archive, password: null);
+    return VerificationReport(
+      archivePath: archive.absolute.path,
+      entryCount: listing.entries.length,
+      nonEmptyFileCount: listing.nonEmptyFiles.length,
+      methods: listing.allMethods,
+    );
+  }
+
+  @override
+  Future<bool> archiveNeedsPassword({required File archive}) async {
+    await _ensureArchiveExists(archive);
+    final probe = await _execute([
+      'l',
+      '-slt',
+      '-t7z',
+      '-y',
+      archive.absolute.path,
+    ], password: null);
+    if (probe.exitCode != 0) {
+      return true;
+    }
+    final listing = parseSevenZipListing(probe.stdout);
+    if (listing.hasAnyAesMethod) {
+      return true;
+    }
+    return listing.nonEmptyFiles.any((entry) => entry.encrypted);
   }
 
   Future<void> _ensureArchiveExists(File archive) async {

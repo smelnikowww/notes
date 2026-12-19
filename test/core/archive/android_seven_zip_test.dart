@@ -95,6 +95,101 @@ void main() {
     },
   );
 
+  test(
+    'createArchiveFromPaths supports plain and encrypted archives',
+    () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'android_7z_paths_',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+      final sourceFile = File('${tempDir.path}/file.txt')
+        ..writeAsStringSync('x');
+      final archive = File('${tempDir.path}/out.7z');
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(_channel, (call) async {
+        calls.add(call);
+        archive.writeAsStringSync('archive');
+        return ['0', '', ''];
+      });
+      final service = AndroidSevenZipService(channel: _channel);
+
+      await service.createArchiveFromPaths(
+        sourcePaths: [sourceFile.path],
+        outputFile: archive,
+        password: null,
+      );
+      var args = Map<String, dynamic>.from(calls.last.arguments as Map);
+      var argv = (args['args'] as List).cast<String>();
+      expect(args['password'], isNull);
+      expect(argv, isNot(contains('-p')));
+      expect(argv, isNot(contains('-mhe=on')));
+      expect(argv, contains(sourceFile.path));
+      expect(argv, contains(archive.absolute.path));
+
+      await service.createArchiveFromPaths(
+        sourcePaths: [sourceFile.path],
+        outputFile: archive,
+        password: 'Android-Path-Password-2026!',
+      );
+      args = Map<String, dynamic>.from(calls.last.arguments as Map);
+      argv = (args['args'] as List).cast<String>();
+      expect(args['password'], 'Android-Path-Password-2026!');
+      expect(argv, contains('-p'));
+      expect(argv, contains('-mhe=on'));
+      expect(
+        argv.any((arg) => arg.contains('Android-Path-Password-2026!')),
+        isFalse,
+      );
+    },
+  );
+
+  test('archiveNeedsPassword detects header and entry encryption', () async {
+    final tempDir = await Directory.systemTemp.createTemp('android_7z_need_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final archive = File('${tempDir.path}/a.7z')..writeAsStringSync('x');
+    var response = ['2', '', 'password required'];
+    messenger.setMockMethodCallHandler(_channel, (call) async => response);
+    final service = AndroidSevenZipService(channel: _channel);
+
+    expect(await service.archiveNeedsPassword(archive: archive), isTrue);
+    response = [
+      '0',
+      'Path = a.txt\nSize = 3\nEncrypted = -\nMethod = LZMA2:12',
+      '',
+    ];
+    expect(await service.archiveNeedsPassword(archive: archive), isFalse);
+    response = [
+      '0',
+      'Path = a.txt\nSize = 3\nEncrypted = +\nMethod = LZMA2:12 7zAES:19',
+      '',
+    ];
+    expect(await service.archiveNeedsPassword(archive: archive), isTrue);
+  });
+
+  test('verifyPlainArchive tests and lists without password', () async {
+    final tempDir = await Directory.systemTemp.createTemp('android_7z_plain_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final archive = File('${tempDir.path}/plain.7z')..writeAsStringSync('x');
+    final calls = <List<String>>[];
+    messenger.setMockMethodCallHandler(_channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      final argv = (args['args'] as List).cast<String>();
+      calls.add(argv);
+      expect(args['password'], isNull);
+      if (argv.contains('t')) return ['0', '', ''];
+      return [
+        '0',
+        'Path = archive.7z\nType = 7z\nMethod = LZMA2:12\n\n'
+            'Path = note.txt\nSize = 5\nEncrypted = -\nMethod = LZMA2:12',
+        '',
+      ];
+    });
+    final service = AndroidSevenZipService(channel: _channel);
+    final report = await service.verifyPlainArchive(archive: archive);
+    expect(report.nonEmptyFileCount, 1);
+    expect(calls.map((a) => a[1]).toList(), ['t', 'l']);
+  });
+
   test('fails when headers are readable without password', () async {
     final tempDir = await Directory.systemTemp.createTemp('android_7z_hdr_');
     addTearDown(() => tempDir.delete(recursive: true));

@@ -1,10 +1,12 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 
 abstract interface class FileActions {
   Future<String?> pickFileToImport();
+  Future<List<String>?> pickFiles();
+  Future<String?> pickDirectory();
   Future<String?> saveFile({
     required String suggestedName,
     required File source,
@@ -18,6 +20,39 @@ class PlatformFileActions implements FileActions {
   Future<String?> pickFileToImport() async {
     final picked = await FilePicker.pickFile(dialogTitle: 'Выбрать файл');
     return picked?.path;
+  }
+
+  @override
+  Future<List<String>?> pickFiles() async {
+    final picked = await FilePicker.pickFiles(dialogTitle: 'Выбрать файлы');
+    final paths = picked
+        .map((file) => file.path)
+        .whereType<String>()
+        .toList(growable: false);
+    if (paths.isEmpty) {
+      return null;
+    }
+    return paths;
+  }
+
+  @override
+  Future<String?> pickDirectory() async {
+    final uri = await FilePicker.pickDirectory(dialogTitle: 'Выбрать папку');
+    if (uri == null) {
+      return null;
+    }
+    if (uri.scheme == 'file') {
+      return uri.toFilePath();
+    }
+    if (Platform.isAndroid) {
+      const channel = MethodChannel('notes/fs');
+      final materialized = await channel.invokeMethod<String>(
+        'materializeDirectory',
+        {'uri': uri.toString()},
+      );
+      return materialized;
+    }
+    return uri.toString();
   }
 
   @override

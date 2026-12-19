@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../core/editor/markdown_text_controller.dart';
 import '../core/editor/search.dart';
 import '../core/state/note_name.dart';
 import '../core/state/workspace.dart';
@@ -8,6 +9,7 @@ import '../core/sync/git_models.dart';
 import 'editor_screen.dart';
 import 'backup_helper.dart';
 import 'file_actions.dart';
+import 'archive_tool_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -405,6 +407,17 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _openArchiveTool() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ArchiveToolScreen(
+          controller: controller,
+          fileActions: widget.fileActions,
+        ),
+      ),
+    );
+  }
+
   void _openSettings() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -580,6 +593,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   switch (value) {
                     case 'check':
                       controller.checkRemote();
+                    case 'archives':
+                      _openArchiveTool();
                     case 'settings':
                       _openSettings();
                     case 'backup':
@@ -595,6 +610,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     value: 'check',
                     child: Text('Проверить облако'),
                   ),
+                  PopupMenuItem(value: 'archives', child: Text('7z-архивы')),
                   PopupMenuItem(value: 'settings', child: Text('Настройки')),
                   PopupMenuItem(
                     value: 'backup',
@@ -799,13 +815,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   String _preview(String content) {
-    final firstLine = content
-        .split(RegExp(r'\r?\n'))
-        .firstWhere((line) => line.trim().isNotEmpty, orElse: () => '');
-    final trimmed = firstLine.trim();
-    if (trimmed.length <= 70) {
-      return trimmed;
+    final plain = notePreviewLine(content);
+    if (plain.length <= 70) {
+      return plain;
     }
-    return '${trimmed.substring(0, 70)}…';
+    return '${plain.substring(0, 70)}…';
   }
 }

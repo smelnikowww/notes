@@ -1,7 +1,10 @@
 package com.smelnikowww.notes
 
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.documentfile.provider.DocumentFile
+import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -25,6 +28,27 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "notes/git").setMethodCallHandler { call, result ->
             gitBridge.handle(call, result)
         }
+        MethodChannel(messenger, "notes/fs").setMethodCallHandler { call, result ->
+            if (call.method != "materializeDirectory") {
+                result.error("unsupported", "Unknown fs method: ${call.method}", null)
+                return@setMethodCallHandler
+            }
+            val uriString = (call.arguments as? Map<*, *>)?.get("uri") as? String
+            if (uriString == null) {
+                result.error("invalidUri", "Missing uri", null)
+                return@setMethodCallHandler
+            }
+            nativeExecutor.execute {
+                try {
+                    val path = materializeSafDirectory(uriString)
+                    runOnUiThread { result.success(path) }
+                } catch (t: Throwable) {
+                    runOnUiThread {
+                        result.error("copyFailed", t.message ?: "Could not copy directory", null)
+                    }
+                }
+            }
+        }
         MethodChannel(messenger, "notes/7z").setMethodCallHandler { call, result ->
             if (call.method != "execute") {
                 result.error("commandFailed", "Unknown 7z method: ${call.method}", null)
@@ -47,5 +71,40 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+    }
+
+    private fun materializeSafDirectory(uriString: String): String {
+        val treeUri = Uri.parse(uriString)
+        val root = DocumentFile.fromTreeUri(applicationContext, treeUri)
+            ?: throw IllegalStateException("Не удалось открыть выбранную папку")
+        val safeRootName = sanitizeName(root.name ?: "folder")
+        val outputDir = File(
+            cacheDir,
+            "picked_folders/${System.currentTimeMillis()}/$safeRootName"
+        )
+        outputDir.mkdirs()
+        copyDocumentFile(root, outputDir)
+        return outputDir.absolutePath
+    }
+
+    private fun copyDocumentFile(source: DocumentFile, target: File) {
+        if (source.isDirectory) {
+            target.mkdirs()
+            for (child in source.listFiles()) {
+                val name = sanitizeName(child.name ?: "file")
+                copyDocumentFile(child, File(target, name))
+            }
+            return
+        }
+        val input = contentResolver.openInputStream(source.uri)
+            ?: throw IllegalStateException("Не удалось прочитать файл ${source.name}")
+        input.use { stream ->
+            target.outputStream().use { output -> stream.copyTo(output) }
+        }
+    }
+
+    private fun sanitizeName(name: String): String {
+        val cleaned = name.replace(Regex("[\\/:*?\"<>|]"), "_").trim()
+        return cleaned.ifEmpty { "file" }
     }
 }
