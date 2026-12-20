@@ -333,6 +333,16 @@ class NotesService {
     await settingsStore.save();
   }
 
+  Future<List<GitCommit>> remoteCommits({int limit = 50}) async {
+    _requireSession();
+    return git.remoteCommits(
+      repoDir: repoDir,
+      branch: settings.branch,
+      auth: _auth,
+      limit: limit,
+    );
+  }
+
   Future<SyncSnapshot> checkRemote() async {
     _requireSession();
     return git.fetchAndInspect(
@@ -645,6 +655,7 @@ class NotesService {
       archive: repoArchiveFile,
       destination: tempDir,
       password: password,
+      expectedRootFolder: ArchiveLayout.notesRootDirName,
     );
     await NotesWorkspace.load(tempDir);
     await _replaceDirectory(tempDir, stateDir);

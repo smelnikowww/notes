@@ -125,6 +125,48 @@ class AndroidJGitClient implements GitOperations {
   }
 
   @override
+  Future<List<GitCommit>> remoteCommits({
+    required Directory repoDir,
+    required String branch,
+    GitAuth? auth,
+    int limit = 50,
+  }) async {
+    final result = await _invoke('remoteCommits', {
+      ..._base(repoDir, branch, auth),
+      'limit': limit.clamp(1, 200),
+    });
+    if (result is! List) {
+      return const [];
+    }
+    final commits = <GitCommit>[];
+    for (final raw in result) {
+      if (raw is! Map) {
+        continue;
+      }
+      final map = Map<dynamic, dynamic>.from(raw);
+      final sha = map['sha'] as String? ?? '';
+      final shortSha = map['shortSha'] as String? ?? '';
+      final dateMillis = map['dateMillis'];
+      if (sha.isEmpty || shortSha.isEmpty || dateMillis is! num) {
+        continue;
+      }
+      commits.add(
+        GitCommit(
+          sha: sha,
+          shortSha: shortSha,
+          author: map['author'] as String? ?? '',
+          date: DateTime.fromMillisecondsSinceEpoch(
+            dateMillis.toInt(),
+            isUtc: true,
+          ),
+          subject: map['subject'] as String? ?? '',
+        ),
+      );
+    }
+    return commits;
+  }
+
+  @override
   Future<SyncSnapshot> fetchAndInspect({
     required Directory repoDir,
     required String branch,

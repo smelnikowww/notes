@@ -271,12 +271,12 @@ void main() {
       expect(a.settings.lastBackupAt, isNotNull);
 
       final extractedDir = Directory('${tempDir.path}/backup-extracted');
-      await _archiveService().extractVerifiedArchive(
+      final extracted = await NotesWorkspace.loadFromArchive(
+        _archiveService(),
         archive: backup,
         destination: extractedDir,
         password: _password,
       );
-      final extracted = await NotesWorkspace.load(extractedDir);
       expect(extracted.readNote('От B.txt'), 'not yet pushed');
     },
   );

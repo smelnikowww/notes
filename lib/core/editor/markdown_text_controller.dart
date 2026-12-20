@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'note_links.dart';
+
 /// Inline formatting state carried across lines by the lightweight markup
 /// renderer (emphasis markers may span line breaks).
 class MarkdownInlineState {
@@ -177,6 +179,47 @@ MarkdownLineRender buildMarkdownLineSpansWithState(
 
   var i = inlineStart;
   while (i < line.length) {
+    if (line.startsWith('[[', i)) {
+      final close = line.indexOf(']]', i + 2);
+      if (close != -1) {
+        final rawLink = line.substring(i, close + 2);
+        final links = parseTextLinks(rawLink);
+        if (links.length == 1 &&
+            links.first.start == 0 &&
+            links.first.end == rawLink.length) {
+          final link = links.first;
+          flush();
+          if (link.visibleStart > 0) {
+            spans.add(
+              TextSpan(
+                text: rawLink.substring(0, link.visibleStart),
+                style: markerStyle,
+              ),
+            );
+          }
+          final linkStyle = currentStyle().copyWith(
+            color: const Color(0xFF1A6FC4),
+            decoration: TextDecoration.underline,
+          );
+          spans.add(
+            TextSpan(
+              text: rawLink.substring(link.visibleStart, link.visibleEnd),
+              style: linkStyle,
+            ),
+          );
+          if (link.visibleEnd < rawLink.length) {
+            spans.add(
+              TextSpan(
+                text: rawLink.substring(link.visibleEnd),
+                style: markerStyle,
+              ),
+            );
+          }
+          i = close + 2;
+          continue;
+        }
+      }
+    }
     if (line.startsWith('</u>', i)) {
       flush();
       spans.add(TextSpan(text: '</u>', style: markerStyle));
@@ -237,6 +280,7 @@ String notePreviewLine(String content) {
     } else if (plain.startsWith('# ')) {
       plain = plain.substring(2);
     }
+    plain = stripLinkMarkup(plain);
     plain = plain
         .replaceAll('<u>', '')
         .replaceAll('</u>', '')

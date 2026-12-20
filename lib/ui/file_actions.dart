@@ -23,6 +23,7 @@ abstract interface class FileActions {
     required String suggestedName,
     required File source,
   });
+  Future<void> openLocalFile({required File file, required String mimeType});
 }
 
 class PlatformFileActions implements FileActions {
@@ -106,6 +107,47 @@ class PlatformFileActions implements FileActions {
       path: path,
       displayName: parts.where((p) => p.isNotEmpty).lastOrNull ?? path,
     );
+  }
+
+  @override
+  Future<void> openLocalFile({
+    required File file,
+    required String mimeType,
+  }) async {
+    if (!await file.exists()) {
+      throw FileSystemException('Файл не найден', file.path);
+    }
+    if (Platform.isAndroid) {
+      const channel = MethodChannel('notes/fs');
+      try {
+        await channel.invokeMethod<dynamic>('openFile', {
+          'path': file.path,
+          'mimeType': mimeType,
+        });
+      } on PlatformException catch (error) {
+        throw Exception(error.message ?? 'Не удалось открыть файл');
+      }
+      return;
+    }
+    final String command;
+    final List<String> args;
+    if (Platform.isLinux) {
+      command = 'xdg-open';
+      args = [file.path];
+    } else if (Platform.isMacOS) {
+      command = 'open';
+      args = [file.path];
+    } else if (Platform.isWindows) {
+      command = 'cmd';
+      args = ['/c', 'start', '', file.path];
+    } else {
+      throw UnsupportedError('Открытие файлов не поддержано на этой ОС');
+    }
+    try {
+      await Process.start(command, args, mode: ProcessStartMode.detached);
+    } on ProcessException catch (error) {
+      throw Exception('Не удалось открыть файл: ${error.message}');
+    }
   }
 
   @override

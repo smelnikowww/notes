@@ -6,9 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_controller.dart';
 import '../core/editor/search.dart';
 import '../core/editor/markdown_text_controller.dart';
+import '../core/editor/note_links.dart';
 import '../core/editor/text_formatting.dart';
 import '../core/editor/text_history.dart';
 import '../core/state/attachment_names.dart';
+import '../core/state/attachment_preview.dart';
+import '../core/state/config.dart';
+import '../core/state/note_path.dart';
 import '../core/state/note_name.dart';
 import 'file_actions.dart';
 
@@ -90,7 +94,7 @@ class _EditorScreenState extends State<EditorScreen> {
           title: const Text('Найден несохранённый черновик'),
           content: Text(
             'После последнего сохранения остались несохранённые изменения '
-            '(${NoteName.stem(_noteName)}). Восстановить их?',
+            '(${NoteName.stem(NotePath.baseName(_noteName))}). Восстановить их?',
           ),
           actions: [
             TextButton(
@@ -337,9 +341,14 @@ class _EditorScreenState extends State<EditorScreen> {
                           separatorBuilder: (_, _) => const Divider(),
                           itemBuilder: (context, index) {
                             final meta = attachments[index];
+                            final isImage = AttachmentPreviewSupport.isImage(
+                              meta,
+                            );
                             return ListTile(
-                              leading: const Icon(
-                                Icons.insert_drive_file_outlined,
+                              leading: Icon(
+                                isImage
+                                    ? Icons.image_outlined
+                                    : Icons.insert_drive_file_outlined,
                               ),
                               title: Text(
                                 meta.name,
@@ -351,9 +360,26 @@ class _EditorScreenState extends State<EditorScreen> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
+                              onTap: isImage
+                                  ? () => _previewAttachment(
+                                      sheetContext,
+                                      meta.id,
+                                    )
+                                  : null,
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  if (isImage)
+                                    IconButton(
+                                      tooltip: 'Предпросмотр',
+                                      icon: const Icon(
+                                        Icons.remove_red_eye_outlined,
+                                      ),
+                                      onPressed: () => _previewAttachment(
+                                        sheetContext,
+                                        meta.id,
+                                      ),
+                                    ),
                                   IconButton(
                                     tooltip: 'Сохранить как…',
                                     icon: const Icon(Icons.download_outlined),
@@ -384,6 +410,244 @@ class _EditorScreenState extends State<EditorScreen> {
         );
       },
     );
+  }
+
+  Future<void> _previewAttachment(BuildContext sheetContext, String id) async {
+    final meta = controller.workspace.attachment(id);
+    if (meta == null) {
+      return;
+    }
+    await _openAttachmentMeta(meta);
+  }
+
+  Future<void> _openAttachmentMeta(AttachmentMeta meta) async {
+    try {
+      final file = await controller.workspace.attachmentFileFor(meta);
+      if (!await file.exists()) {
+        throw Exception('Файл вложения отсутствует в состоянии');
+      }
+      await widget.fileActions.openLocalFile(
+        file: file,
+        mimeType: AttachmentPreviewSupport.mimeType(meta),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('Не удалось открыть вложение: $error')),
+          );
+      }
+    }
+  }
+
+  Future<void> _saveDraftNow() async {
+    _draftTimer?.cancel();
+    if (!_loaded || _textController.text == _savedContent) {
+      return;
+    }
+    await controller.saveDraft(
+      noteName: _noteName,
+      content: _textController.text,
+      savedContent: _savedContent,
+    );
+  }
+
+  void _onEditorPointerUp(PointerUpEvent event) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final selection = _textController.selection;
+      if (!selection.isValid || !selection.isCollapsed) {
+        return;
+      }
+      final link = linkAtOffset(_textController.text, selection.extentOffset);
+      if (link != null) {
+        unawaited(_openLink(link));
+      }
+    });
+  }
+
+  Future<void> _openLink(TextLink link) async {
+    final workspace = controller.workspace;
+    if (link.explicitAttachment) {
+      final meta = workspace.resolveAttachmentLink(
+        link.target,
+        notePath: _noteName,
+      );
+      if (meta == null) {
+        _showSnack('Вложение не найдено: ${link.target}');
+        return;
+      }
+      await _openAttachmentMeta(meta);
+      return;
+    }
+    final targetNote = workspace.resolveNoteLink(
+      link.target,
+      fromNote: _noteName,
+    );
+    if (targetNote != null) {
+      if (targetNote == _noteName) {
+        return;
+      }
+      await _saveDraftNow();
+      if (!mounted) {
+        return;
+      }
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => EditorScreen(
+            controller: controller,
+            fileActions: widget.fileActions,
+            noteName: targetNote,
+          ),
+        ),
+      );
+      return;
+    }
+    final meta = workspace.resolveAttachmentLink(
+      link.target,
+      notePath: _noteName,
+    );
+    if (meta != null) {
+      await _openAttachmentMeta(meta);
+      return;
+    }
+    _showSnack('Ссылка не найдена: ${link.target}');
+  }
+
+  void _showSnack(String text) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _insertLink() async {
+    final workspace = controller.workspace;
+    final notes = workspace.orderedNotes;
+    final attachments = workspace.attachmentsForNote(_noteName);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Вставить ссылку'),
+        content: SizedBox(
+          width: 420,
+          height: 400,
+          child: ListView(
+            children: [
+              if (notes.isNotEmpty) ...[
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
+                  child: Text(
+                    'Заметки',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                for (final note in notes)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.notes_outlined),
+                    title: Text(NoteName.stem(NotePath.baseName(note))),
+                    subtitle: NotePath.parent(note).isEmpty
+                        ? null
+                        : Text(NotePath.parent(note)),
+                    onTap: () => Navigator.of(context).pop('note:$note'),
+                  ),
+              ],
+              if (attachments.isNotEmpty) ...[
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(8, 8, 8, 4),
+                  child: Text(
+                    'Вложения текущей заметки',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                for (final meta in attachments)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.attach_file),
+                    title: Text(meta.name),
+                    onTap: () => Navigator.of(context).pop('att:${meta.id}'),
+                  ),
+              ],
+              if (notes.isEmpty && attachments.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Нет заметок и вложений для ссылки',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Отмена'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) {
+      return;
+    }
+    String snippet;
+    if (choice.startsWith('note:')) {
+      final note = choice.substring(5);
+      final target = note.endsWith(NoteName.extension)
+          ? note.substring(0, note.length - NoteName.extension.length)
+          : note;
+      snippet = '[[$target]]';
+    } else {
+      final id = choice.substring(4);
+      final meta = workspace.attachment(id);
+      if (meta == null) {
+        return;
+      }
+      final duplicates = attachments
+          .where((item) => item.name.toLowerCase() == meta.name.toLowerCase())
+          .length;
+      final noteCollision =
+          workspace.resolveNoteLink(meta.name, fromNote: _noteName) != null;
+      if (duplicates > 1 || noteCollision) {
+        snippet = '[[Вложение:${meta.id}|${meta.name}]]';
+      } else {
+        snippet = '[[${meta.name}]]';
+      }
+    }
+    final value = _textController.value;
+    final text = value.text;
+    int start;
+    int end;
+    if (value.selection.isValid) {
+      start = value.selection.start;
+      end = value.selection.end;
+    } else {
+      start = text.length;
+      end = text.length;
+    }
+    if (start < 0) start = 0;
+    if (end < start) end = start;
+    if (end > text.length) end = text.length;
+    final updated = text.replaceRange(start, end, snippet);
+    _textController.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start + snippet.length),
+    );
+    _history.recordChange(updated);
+    _recalculateSearch();
+    _scheduleDraftSave(updated);
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _editorFocusNode.requestFocus();
+      }
+    });
   }
 
   Future<void> _addAttachment(BuildContext sheetContext) async {
@@ -439,7 +703,7 @@ class _EditorScreenState extends State<EditorScreen> {
       return;
     }
     final suggested = controller.workspace.suggestExportName(id);
-    final noteTitle = NoteName.stem(meta.note);
+    final noteTitle = NoteName.stem(NotePath.baseName(meta.note));
     final proceed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -699,26 +963,29 @@ class _EditorScreenState extends State<EditorScreen> {
       );
     }
 
-    final editorTextField = TextField(
-      controller: _textController,
-      focusNode: _editorFocusNode,
-      autofocus: false,
-      maxLines: null,
-      cursorWidth: 2.0,
-      textAlignVertical: TextAlignVertical.top,
-      keyboardType: TextInputType.multiline,
-      style: editorStyle,
-      strutStyle: strutStyle,
-      decoration: const InputDecoration(
-        hintText: 'Текст заметки…',
-        border: InputBorder.none,
-        enabledBorder: InputBorder.none,
-        focusedBorder: InputBorder.none,
-        filled: false,
-        isDense: true,
-        contentPadding: EdgeInsets.zero,
+    final editorTextField = Listener(
+      onPointerUp: _onEditorPointerUp,
+      child: TextField(
+        controller: _textController,
+        focusNode: _editorFocusNode,
+        autofocus: false,
+        maxLines: null,
+        cursorWidth: 2.0,
+        textAlignVertical: TextAlignVertical.top,
+        keyboardType: TextInputType.multiline,
+        style: editorStyle,
+        strutStyle: strutStyle,
+        decoration: const InputDecoration(
+          hintText: 'Текст заметки…',
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          filled: false,
+          isDense: true,
+          contentPadding: EdgeInsets.zero,
+        ),
+        onChanged: _onChanged,
       ),
-      onChanged: _onChanged,
     );
 
     Widget? gutter;
@@ -905,7 +1172,7 @@ class _EditorScreenState extends State<EditorScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          NoteName.stem(_noteName),
+          NoteName.stem(NotePath.baseName(_noteName)),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -919,6 +1186,11 @@ class _EditorScreenState extends State<EditorScreen> {
             tooltip: 'Повторить',
             icon: const Icon(Icons.redo),
             onPressed: _history.canRedo ? _redo : null,
+          ),
+          IconButton(
+            tooltip: 'Вставить ссылку',
+            icon: const Icon(Icons.link),
+            onPressed: _insertLink,
           ),
           IconButton(
             tooltip: 'Поиск в заметке',

@@ -4,6 +4,7 @@ import '../app/app_controller.dart';
 import '../core/editor/markdown_text_controller.dart';
 import '../core/editor/search.dart';
 import '../core/state/note_name.dart';
+import '../core/state/note_path.dart';
 import '../core/state/workspace.dart';
 import '../core/sync/git_models.dart';
 import 'editor_screen.dart';
@@ -29,6 +30,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   bool _searchVisible = false;
   final _searchController = TextEditingController();
+  final Set<String> _expandedFolders = <String>{};
   String? _shownError;
   String? _shownInfo;
   bool _dialogVisible = false;
@@ -121,14 +123,18 @@ class _HomeScreenState extends State<HomeScreen> {
     controller.clearSetupWarning();
   }
 
-  Future<void> _createNote() async {
+  Future<void> _createNote({String folder = ''}) async {
     final controllerText = TextEditingController();
     String? error;
     final title = await showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Новая заметка'),
+          title: Text(
+            folder.isEmpty
+                ? 'Новая заметка'
+                : 'Новая заметка в «${NotePath.baseName(folder)}»',
+          ),
           content: TextField(
             controller: controllerText,
             autofocus: true,
@@ -172,7 +178,10 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     try {
-      await controller.createNote(title);
+      await controller.createNote(title, folder: folder);
+      if (folder.isNotEmpty && mounted) {
+        setState(() => _expandedFolders.add(folder));
+      }
     } on WorkspaceException catch (error) {
       _showSnack(error.message);
     } catch (error) {
@@ -180,8 +189,225 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _createFolder({String parent = ''}) async {
+    final nameController = TextEditingController();
+    String? localError;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(
+            parent.isEmpty
+                ? 'Новая папка'
+                : 'Новая подпапка в «${NotePath.baseName(parent)}»',
+          ),
+          content: TextField(
+            controller: nameController,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'Имя папки',
+              errorText: localError,
+            ),
+            onSubmitted: (_) {
+              final path = NotePath.join(parent, nameController.text.trim());
+              final validation = NotePath.validateFolderPath(path);
+              if (validation != null || path.isEmpty) {
+                setDialogState(
+                  () => localError =
+                      validation ?? 'Имя папки не может быть пустым.',
+                );
+              } else {
+                Navigator.of(context).pop(nameController.text.trim());
+              }
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final path = NotePath.join(parent, nameController.text.trim());
+                final validation = NotePath.validateFolderPath(path);
+                if (validation != null || path.isEmpty) {
+                  setDialogState(
+                    () => localError =
+                        validation ?? 'Имя папки не может быть пустым.',
+                  );
+                } else {
+                  Navigator.of(context).pop(nameController.text.trim());
+                }
+              },
+              child: const Text('Создать'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameController.dispose();
+    if (name == null) {
+      return;
+    }
+    final path = NotePath.join(parent, name);
+    try {
+      await controller.createFolder(path);
+      if (mounted) {
+        setState(() {
+          if (parent.isNotEmpty) {
+            _expandedFolders.add(parent);
+          }
+          _expandedFolders.add(path);
+        });
+      }
+    } on WorkspaceException catch (error) {
+      _showSnack(error.message);
+    } catch (error) {
+      _showSnack('Не удалось создать папку: $error');
+    }
+  }
+
+  Future<void> _renameFolder(String path) async {
+    final textController = TextEditingController(text: NotePath.baseName(path));
+    String? localError;
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Переименовать папку'),
+          content: TextField(
+            controller: textController,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'Имя папки',
+              errorText: localError,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final value = textController.text.trim();
+                if (value.isEmpty || value.contains('/')) {
+                  setDialogState(
+                    () => localError = 'Имя папки не должно содержать /.',
+                  );
+                } else {
+                  Navigator.of(context).pop(value);
+                }
+              },
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    textController.dispose();
+    if (newName == null) {
+      return;
+    }
+    try {
+      await controller.renameFolder(path, newName);
+    } on WorkspaceException catch (error) {
+      _showSnack(error.message);
+    } catch (error) {
+      _showSnack('Не удалось переименовать папку: $error');
+    }
+  }
+
+  Future<void> _deleteFolder(String path) async {
+    final ws = controller.workspace;
+    final notesCount = ws.orderedNotes
+        .where((note) => NotePath.isUnderFolder(note, path))
+        .length;
+    final attachmentsCount = ws.allAttachments
+        .where((meta) => NotePath.isUnderFolder(meta.note, path))
+        .length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Удалить папку?'),
+        content: Text(
+          'Папка «${NotePath.baseName(path)}»'
+          '${notesCount > 0 ? ', заметки ($notesCount)' : ''}'
+          '${attachmentsCount > 0 ? ', вложения ($attachmentsCount)' : ''} '
+          'будут удалены.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFB3261E),
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      try {
+        await controller.deleteFolder(path);
+      } on WorkspaceException catch (error) {
+        _showSnack(error.message);
+      } catch (error) {
+        _showSnack('Не удалось удалить папку: $error');
+      }
+    }
+  }
+
+  Future<void> _moveNote(String notePath) async {
+    final folders = ['', ...controller.workspace.orderedFolders];
+    final current = NotePath.parent(notePath);
+    final target = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Переместить заметку'),
+        children: [
+          for (final folder in folders)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(folder),
+              child: Row(
+                children: [
+                  Icon(
+                    folder == current
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(folder.isEmpty ? 'Корень' : folder)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (target == null || target == current) {
+      return;
+    }
+    try {
+      await controller.moveNote(notePath, target);
+      if (mounted && target.isNotEmpty) {
+        setState(() => _expandedFolders.add(target));
+      }
+    } on WorkspaceException catch (error) {
+      _showSnack(error.message);
+    } catch (error) {
+      _showSnack('Не удалось переместить заметку: $error');
+    }
+  }
+
   Future<void> _renameNote(String oldName) async {
-    final textController = TextEditingController(text: NoteName.stem(oldName));
+    final textController = TextEditingController(
+      text: NoteName.stem(NotePath.baseName(oldName)),
+    );
     String? localError;
     final newTitle = await showDialog<String>(
       context: context,
@@ -597,6 +823,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       _openArchiveTool();
                     case 'settings':
                       _openSettings();
+                    case 'new-folder':
+                      _createFolder();
                     case 'backup':
                       _saveBackup();
                     case 'trim':
@@ -612,6 +840,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   PopupMenuItem(value: 'archives', child: Text('7z-архивы')),
                   PopupMenuItem(value: 'settings', child: Text('Настройки')),
+                  PopupMenuItem(
+                    value: 'new-folder',
+                    child: Text('Новая папка'),
+                  ),
                   PopupMenuItem(
                     value: 'backup',
                     child: Text('Сохранить бэкап'),
@@ -690,55 +922,34 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               Expanded(
-                child: visibleNotes.isEmpty
-                    ? Center(
-                        child: Text(
-                          query.isEmpty
-                              ? 'Нет заметок. Нажмите +, чтобы создать.'
-                              : 'Ничего не найдено',
-                          style: const TextStyle(
-                            color: Color(0xFF777777),
-                            fontSize: 16,
-                          ),
-                        ),
-                      )
-                    : query.isNotEmpty
-                    ? ListView.separated(
-                        itemCount: visibleNotes.length,
-                        separatorBuilder: (_, _) => const Divider(indent: 56),
-                        itemBuilder: (context, index) {
-                          final name = visibleNotes[index];
-                          return _noteTile(
-                            workspace,
-                            name,
-                            contents[name] ?? '',
-                            matches[name] ?? 0,
-                            reorderable: false,
-                            index: index,
-                          );
-                        },
-                      )
-                    : ReorderableListView.builder(
-                        buildDefaultDragHandles: false,
-                        itemCount: visibleNotes.length,
-                        onReorderItem: (oldIndex, newIndex) {
-                          final updated = List<String>.from(visibleNotes);
-                          final item = updated.removeAt(oldIndex);
-                          updated.insert(newIndex, item);
-                          controller.reorderNotes(updated);
-                        },
-                        itemBuilder: (context, index) {
-                          final name = visibleNotes[index];
-                          return _noteTile(
-                            workspace,
-                            name,
-                            contents[name] ?? '',
-                            matches[name] ?? 0,
-                            reorderable: true,
-                            index: index,
-                          );
-                        },
-                      ),
+                child: query.isNotEmpty
+                    ? (visibleNotes.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'Ничего не найдено',
+                                style: TextStyle(
+                                  color: Color(0xFF777777),
+                                  fontSize: 16,
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: visibleNotes.length,
+                              separatorBuilder: (_, _) =>
+                                  const Divider(indent: 56),
+                              itemBuilder: (context, index) {
+                                final name = visibleNotes[index];
+                                return _noteTile(
+                                  workspace,
+                                  name,
+                                  contents[name] ?? '',
+                                  matches[name] ?? 0,
+                                  reorderable: false,
+                                  index: index,
+                                );
+                              },
+                            ))
+                    : _buildFolderTree(workspace, contents, matches),
               ),
             ],
           ),
@@ -752,6 +963,177 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildFolderTree(
+    NotesWorkspace workspace,
+    Map<String, String> contents,
+    Map<String, int> matches,
+  ) {
+    final children = _buildLevel(workspace, '', 0, contents, matches);
+    if (children.isEmpty) {
+      return const Center(
+        child: Text(
+          'Нет заметок. Нажмите +, чтобы создать.',
+          style: TextStyle(color: Color(0xFF777777), fontSize: 16),
+        ),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 88),
+      children: children,
+    );
+  }
+
+  List<Widget> _buildLevel(
+    NotesWorkspace workspace,
+    String folder,
+    int depth,
+    Map<String, String> contents,
+    Map<String, int> matches,
+  ) {
+    final folderSet = workspace.orderedFolders.toSet();
+    final noteSet = workspace.noteNames.toSet();
+    final entries = workspace.orderedItems
+        .where(
+          (item) =>
+              NotePath.parent(item) == folder &&
+              (folderSet.contains(item) || noteSet.contains(item)),
+        )
+        .toList();
+    if (entries.isEmpty) {
+      return const [];
+    }
+    return [
+      ReorderableListView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        itemCount: entries.length,
+        onReorderItem: (oldIndex, newIndex) {
+          final reordered = List<String>.from(entries);
+          final moved = reordered.removeAt(oldIndex);
+          reordered.insert(newIndex, moved);
+          final group = entries.toSet();
+          var j = 0;
+          final global = workspace.orderedItems
+              .map((item) => group.contains(item) ? reordered[j++] : item)
+              .toList();
+          controller.reorderItems(global).catchError((Object error) {
+            if (error is WorkspaceException) {
+              _showSnack(error.message);
+            }
+          });
+        },
+        itemBuilder: (context, index) {
+          final item = entries[index];
+          if (folderSet.contains(item)) {
+            final expanded = _expandedFolders.contains(item);
+            final count = workspace.orderedNotes
+                .where((note) => NotePath.isUnderFolder(note, item))
+                .length;
+            return Column(
+              key: ValueKey('folder-item:$item'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _folderTile(
+                  item,
+                  depth,
+                  expanded,
+                  count,
+                  reorderable: true,
+                  index: index,
+                ),
+                if (expanded)
+                  ..._buildLevel(workspace, item, depth + 1, contents, matches),
+              ],
+            );
+          }
+          return _noteTile(
+            workspace,
+            item,
+            contents[item] ?? '',
+            matches[item] ?? 0,
+            reorderable: true,
+            index: index,
+            depth: depth,
+          );
+        },
+      ),
+    ];
+  }
+
+  Widget _folderTile(
+    String path,
+    int depth,
+    bool expanded,
+    int noteCount, {
+    required bool reorderable,
+    required int index,
+  }) {
+    final tile = ListTile(
+      key: ValueKey('folder:$path'),
+      contentPadding: EdgeInsets.only(left: 8.0 + depth * 16, right: 4),
+      leading: Icon(
+        expanded ? Icons.folder_open_outlined : Icons.folder_outlined,
+        color: const Color(0xFF8A8A8A),
+      ),
+      title: Text(
+        NotePath.baseName(path),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+      ),
+      subtitle: Text(
+        '$noteCount заметок',
+        style: const TextStyle(color: Color(0xFF777777)),
+      ),
+      onTap: () {
+        setState(() {
+          if (expanded) {
+            _expandedFolders.remove(path);
+          } else {
+            _expandedFolders.add(path);
+          }
+        });
+      },
+      trailing: PopupMenuButton<String>(
+        tooltip: 'Действия с папкой',
+        onSelected: (value) {
+          switch (value) {
+            case 'note':
+              _createNote(folder: path);
+            case 'subfolder':
+              _createFolder(parent: path);
+            case 'rename':
+              _renameFolder(path);
+            case 'delete':
+              _deleteFolder(path);
+          }
+        },
+        itemBuilder: (context) => const [
+          PopupMenuItem(value: 'note', child: Text('Создать заметку')),
+          PopupMenuItem(value: 'subfolder', child: Text('Создать подпапку')),
+          PopupMenuItem(value: 'rename', child: Text('Переименовать')),
+          PopupMenuItem(value: 'delete', child: Text('Удалить')),
+        ],
+      ),
+    );
+    if (!reorderable) {
+      return tile;
+    }
+    return Row(
+      children: [
+        ReorderableDragStartListener(
+          index: index,
+          child: const Padding(
+            padding: EdgeInsets.only(left: 4),
+            child: Icon(Icons.drag_indicator, color: Color(0xFFCCCCCC)),
+          ),
+        ),
+        Expanded(child: tile),
+      ],
+    );
+  }
+
   Widget _noteTile(
     NotesWorkspace workspace,
     String name,
@@ -759,19 +1141,23 @@ class _HomeScreenState extends State<HomeScreen> {
     int matchCount, {
     required bool reorderable,
     required int index,
+    int depth = 0,
   }) {
     final preview = _preview(content);
     final attachments = workspace.attachmentsForNote(name).length;
+    final parent = NotePath.parent(name);
     final tile = ListTile(
+      contentPadding: EdgeInsets.only(left: 8.0 + depth * 16, right: 4),
       leading: const Icon(Icons.notes_outlined, color: Color(0xFF999999)),
       title: Text(
-        NoteName.stem(name),
+        NoteName.stem(NotePath.baseName(name)),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
       ),
       subtitle: Text(
         [
+          if (parent.isNotEmpty) parent,
           if (preview.isNotEmpty) preview else 'Пустая заметка',
           if (attachments > 0) 'Вложения: $attachments',
           if (matchCount > 0) 'Совпадений: $matchCount',
@@ -786,21 +1172,24 @@ class _HomeScreenState extends State<HomeScreen> {
         onSelected: (value) {
           if (value == 'rename') {
             _renameNote(name);
+          } else if (value == 'move') {
+            _moveNote(name);
           } else if (value == 'delete') {
             _deleteNote(name);
           }
         },
         itemBuilder: (context) => const [
           PopupMenuItem(value: 'rename', child: Text('Переименовать')),
+          PopupMenuItem(value: 'move', child: Text('Переместить')),
           PopupMenuItem(value: 'delete', child: Text('Удалить')),
         ],
       ),
     );
     if (!reorderable) {
-      return tile;
+      return KeyedSubtree(key: ValueKey('note:$name'), child: tile);
     }
     return Row(
-      key: ValueKey(name),
+      key: ValueKey('note:$name'),
       children: [
         ReorderableDragStartListener(
           index: index,

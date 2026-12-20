@@ -1,10 +1,12 @@
 /// Fixed layout of the encrypted notes archive.
 ///
-/// All paths are relative to the archive root. There is no top-level folder.
+/// Content paths are relative to the workspace root. Notes archives wrap
+/// that content into the single top-level folder [notesRootDirName].
 class ArchiveLayout {
   ArchiveLayout._();
 
   static const String archiveExtension = '.7z';
+  static const String notesRootDirName = 'Заметки';
   static const String defaultArchiveName = 'Заметки.7z';
   static const String configFileName = 'config.json';
   static const String readmeFileName = 'README.md';

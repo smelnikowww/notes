@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import 'archive_tool_screen.dart';
+import 'file_actions.dart';
 
 class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key, required this.controller});
@@ -56,7 +58,25 @@ class _SetupScreenState extends State<SetupScreen> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     return Scaffold(
-      appBar: AppBar(title: const Text('Заметки')),
+      appBar: AppBar(
+        title: const Text('Заметки'),
+        actions: [
+          IconButton(
+            tooltip: '7z-архивы',
+            icon: const Icon(Icons.archive_outlined),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ArchiveToolScreen(
+                    controller: controller,
+                    fileActions: const PlatformFileActions(),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Form(
           key: _formKey,

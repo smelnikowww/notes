@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'note_path.dart';
+
 class ConfigException implements Exception {
   const ConfigException(this.message);
   final String message;
@@ -111,17 +113,28 @@ class NotesConfig {
     this.schemaVersion = currentSchemaVersion,
     required this.order,
     required this.attachments,
+    this.folders = const [],
+    this.items = const [],
     this.extra = const {},
   });
 
-  static const int currentSchemaVersion = 1;
+  static const int currentSchemaVersion = 2;
 
   final int schemaVersion;
   final List<String> order;
   final Map<String, AttachmentMeta> attachments;
+  final List<String> folders;
+
+  /// Unified order of notes and folders at all levels (mixed paths).
+  final List<String> items;
   final Map<String, dynamic> extra;
 
-  static NotesConfig empty() => NotesConfig(order: [], attachments: {});
+  static NotesConfig empty() => NotesConfig(
+    order: [],
+    attachments: {},
+    folders: const [],
+    items: const [],
+  );
 
   static NotesConfig parse(String text) {
     final Object? decoded;
@@ -140,12 +153,15 @@ class NotesConfig {
       throw const ConfigException('config.json должен быть JSON-объектом.');
     }
     final map = Map<String, dynamic>.from(raw);
-    final version = map['schemaVersion'];
-    if (version is! int || version != currentSchemaVersion) {
+    final rawVersion = map['schemaVersion'];
+    if (rawVersion is! int ||
+        rawVersion < 1 ||
+        rawVersion > currentSchemaVersion) {
       throw ConfigException(
-        'Неподдерживаемая версия config.json: $version (ожидается $currentSchemaVersion).',
+        'Неподдерживаемая версия config.json: $rawVersion (ожидается 1..$currentSchemaVersion).',
       );
     }
+    final version = currentSchemaVersion;
 
     final rawOrder = map['order'];
     if (rawOrder is! List) {
@@ -161,11 +177,45 @@ class NotesConfig {
           'Элементы "order" должны быть непустыми строками.',
         );
       }
+      final pathError = NotePath.validateNotePath(item);
+      if (pathError != null) {
+        throw ConfigException(
+          'Недопустимый путь в "order": $item ($pathError)',
+        );
+      }
       final key = item.toLowerCase();
       if (!seen.add(key)) {
         throw ConfigException('Дубликат в порядке заметок: $item');
       }
       order.add(item);
+    }
+
+    final folders = <String>[];
+    final rawFolders = map['folders'];
+    if (rawFolders != null) {
+      if (rawFolders is! List) {
+        throw const ConfigException(
+          'Поле "folders" в config.json должно быть массивом.',
+        );
+      }
+      final seenFolders = <String>{};
+      for (final item in rawFolders) {
+        if (item is! String || item.isEmpty) {
+          throw const ConfigException(
+            'Элементы "folders" должны быть непустыми строками.',
+          );
+        }
+        final pathError = NotePath.validateFolderPath(item);
+        if (pathError != null) {
+          throw ConfigException(
+            'Недопустимый путь папки в "folders": $item ($pathError)',
+          );
+        }
+        if (!seenFolders.add(item.toLowerCase())) {
+          throw ConfigException('Дубликат папки: $item');
+        }
+        folders.add(item);
+      }
     }
 
     final rawAttachments = map['attachments'];
@@ -185,7 +235,46 @@ class NotesConfig {
       attachments[id] = AttachmentMeta.fromJson(id, entry.value);
     }
 
-    const known = {'schemaVersion', 'order', 'attachments'};
+    final items = <String>[];
+    final rawItems = map['items'];
+    if (rawItems != null) {
+      if (rawItems is! List) {
+        throw const ConfigException(
+          'Поле "items" в config.json должно быть массивом.',
+        );
+      }
+      final seenItems = <String>{};
+      for (final item in rawItems) {
+        if (item is! String || item.isEmpty) {
+          throw const ConfigException(
+            'Элементы "items" должны быть непустыми строками.',
+          );
+        }
+        final noteError = NotePath.validateNotePath(item);
+        final folderError = NotePath.validateFolderPath(item);
+        if (noteError != null && folderError != null) {
+          throw ConfigException('Недопустимый путь в "items": $item');
+        }
+        if (!seenItems.add(item.toLowerCase())) {
+          throw ConfigException('Дубликат в порядке элементов: $item');
+        }
+        items.add(item);
+      }
+    } else {
+      final seenItems = <String>{};
+      for (final folder in folders) {
+        if (seenItems.add(folder.toLowerCase())) {
+          items.add(folder);
+        }
+      }
+      for (final note in order) {
+        if (seenItems.add(note.toLowerCase())) {
+          items.add(note);
+        }
+      }
+    }
+
+    const known = {'schemaVersion', 'order', 'attachments', 'folders', 'items'};
     final extra = <String, dynamic>{
       for (final entry in map.entries)
         if (!known.contains(entry.key)) entry.key: entry.value,
@@ -194,6 +283,8 @@ class NotesConfig {
       schemaVersion: version,
       order: order,
       attachments: attachments,
+      folders: folders,
+      items: items,
       extra: extra,
     );
   }
@@ -202,6 +293,8 @@ class NotesConfig {
     return {
       'schemaVersion': schemaVersion,
       'order': order,
+      'folders': folders,
+      'items': items,
       'attachments': {
         for (final entry in attachments.entries)
           entry.key: entry.value.toJson(),
@@ -217,11 +310,15 @@ class NotesConfig {
   NotesConfig copyWith({
     List<String>? order,
     Map<String, AttachmentMeta>? attachments,
+    List<String>? folders,
+    List<String>? items,
   }) {
     return NotesConfig(
       schemaVersion: schemaVersion,
       order: List.unmodifiable(order ?? this.order),
       attachments: Map.unmodifiable(attachments ?? this.attachments),
+      folders: List.unmodifiable(folders ?? this.folders),
+      items: List.unmodifiable(items ?? this.items),
       extra: extra,
     );
   }

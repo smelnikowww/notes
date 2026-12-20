@@ -48,6 +48,7 @@ class AppController extends ChangeNotifier {
   SyncSnapshot? get conflictSnapshot => _conflictSnapshot;
   bool get showPullPrompt => _showPullPrompt;
   ArchiveToolService get archiveTool => service.archiveTool;
+  String gitErrorMessage(GitException error) => _gitErrorText(error);
 
   String archiveErrorMessage(ArchiveException error) =>
       _archiveErrorText(error);
@@ -255,8 +256,36 @@ class AppController extends ChangeNotifier {
 
   // --- Workspace mutations -------------------------------------------------
 
-  Future<void> createNote(String title, {String content = ''}) async {
-    await workspace.createNote(title, content: content);
+  Future<void> createNote(
+    String title, {
+    String content = '',
+    String folder = '',
+  }) async {
+    await workspace.createNote(title, content: content, folder: folder);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
+
+  Future<void> createFolder(String path) async {
+    await workspace.createFolder(path);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
+
+  Future<void> renameFolder(String path, String newName) async {
+    await workspace.renameFolder(path, newName);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
+
+  Future<void> deleteFolder(String path) async {
+    await workspace.deleteFolder(path);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
+
+  Future<void> moveNote(String notePath, String targetFolder) async {
+    await workspace.moveNote(notePath, targetFolder);
     await service.markLocalDirty();
     notifyListeners();
   }
@@ -283,6 +312,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> reorderNotes(List<String> order) async {
     await workspace.reorderNotes(order);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
+
+  Future<void> reorderFolders(List<String> order) async {
+    await workspace.reorderFolders(order);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
+
+  Future<void> reorderItems(List<String> order) async {
+    await workspace.reorderItems(order);
     await service.markLocalDirty();
     notifyListeners();
   }
@@ -352,6 +393,10 @@ class AppController extends ChangeNotifier {
   }
 
   // --- Sync ----------------------------------------------------------------
+
+  Future<List<GitCommit>> fetchRemoteCommits({int limit = 50}) {
+    return service.remoteCommits(limit: limit);
+  }
 
   Future<void> checkRemote({bool silent = false}) async {
     if (!service.hasSession) {

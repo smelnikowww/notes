@@ -154,4 +154,45 @@ void main() {
       'newsha',
     );
   });
+
+  test('remoteCommits maps list and passes limit', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(_channel, (call) async {
+      calls.add(call);
+      return [
+        {
+          'sha': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          'shortSha': 'aaaaaaa',
+          'author': 'Alice',
+          'dateMillis': 1700000000000,
+          'subject': 'Newest commit',
+        },
+        {
+          'sha': 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+          'shortSha': 'bbbbbbb',
+          'author': 'Bob',
+          'dateMillis': 1690000000000,
+          'subject': 'Older commit',
+        },
+      ];
+    });
+    final client = AndroidJGitClient(channel: _channel);
+    final commits = await client.remoteCommits(
+      repoDir: Directory('/tmp/repo'),
+      branch: 'main',
+      auth: const GitAuth(token: 'secret-token'),
+      limit: 50,
+    );
+    expect(calls.single.method, 'remoteCommits');
+    final args = Map<String, dynamic>.from(calls.single.arguments as Map);
+    expect(args['branch'], 'main');
+    expect(args['limit'], 50);
+    expect(args['token'], 'secret-token');
+    expect(commits, hasLength(2));
+    expect(commits.first.subject, 'Newest commit');
+    expect(commits.first.author, 'Alice');
+    expect(commits.first.shortSha, 'aaaaaaa');
+    expect(commits.first.date.millisecondsSinceEpoch, 1700000000000);
+    expect(commits.first.date.isUtc, isTrue);
+  });
 }

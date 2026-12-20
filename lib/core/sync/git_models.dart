@@ -34,3 +34,19 @@ class SyncSnapshot {
 
   bool get isUpToDate => relation == SyncRelation.upToDate;
 }
+
+class GitCommit {
+  const GitCommit({
+    required this.sha,
+    required this.shortSha,
+    required this.author,
+    required this.date,
+    required this.subject,
+  });
+
+  final String sha;
+  final String shortSha;
+  final String author;
+  final DateTime date;
+  final String subject;
+}

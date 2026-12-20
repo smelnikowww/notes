@@ -11,10 +11,13 @@ import 'package:notes/core/archive/archive_service.dart';
 import 'package:notes/core/archive/seven_zip.dart';
 import 'package:notes/core/editor/draft_store.dart';
 import 'package:notes/core/security/pin_service.dart';
+import 'package:notes/core/sync/git_client.dart';
+import 'package:notes/core/sync/git_models.dart';
 import 'package:notes/ui/archive_tool_screen.dart';
 import 'package:notes/ui/editor_screen.dart';
 import 'package:notes/ui/file_actions.dart';
 import 'package:notes/ui/notes_app.dart';
+import 'package:notes/ui/remote_commits_dialog.dart';
 import 'package:notes/ui/settings_screen.dart';
 import 'package:notes/ui/theme.dart';
 
@@ -24,6 +27,8 @@ import '../helpers/memory_vault.dart';
 const _password = 'Ui-Test-Password-2026!';
 
 class _FakeFileActions implements FileActions {
+  final List<(String, String)> openedFiles = [];
+
   @override
   Future<String?> pickFileToImport() async => null;
 
@@ -42,6 +47,14 @@ class _FakeFileActions implements FileActions {
     required File source,
   }) async {
     return 'file:///tmp/$suggestedName';
+  }
+
+  @override
+  Future<void> openLocalFile({
+    required File file,
+    required String mimeType,
+  }) async {
+    openedFiles.add((file.path, mimeType));
   }
 }
 
@@ -83,6 +96,12 @@ class _ArchiveFakeFileActions implements FileActions {
     saved = target;
     return target;
   }
+
+  @override
+  Future<void> openLocalFile({
+    required File file,
+    required String mimeType,
+  }) async {}
 }
 
 void main() {
@@ -148,6 +167,30 @@ void main() {
 
     expect(find.text('Укажите URL репозитория'), findsOneWidget);
     expect(find.text('Введите пароль архива'), findsOneWidget);
+  });
+
+  testWidgets('7z archive tool opens before Git setup and on lock screen', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final fresh = await makeController(tester, initialize: false);
+    await tester.pumpWidget(NotesApp(controller: fresh));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('7z-архивы'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArchiveToolScreen), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    final initialized = await makeController(tester, device: 'locked');
+    initialized.lock();
+    await tester.pumpWidget(NotesApp(controller: initialized));
+    await tester.pumpAndSettle();
+    expect(find.text('Введите PIN, чтобы открыть заметки'), findsOneWidget);
+    await tester.tap(find.byTooltip('7z-архивы'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArchiveToolScreen), findsOneWidget);
   });
 
   testWidgets(
@@ -254,6 +297,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('документ.pdf'), findsOneWidget);
     expect(find.textContaining('Вложения'), findsWidgets);
+  });
+
+  testWidgets('image attachment opens in system viewer without export', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    late String noteName;
+    await tester.runAsync(() async {
+      await controller.createNote('С фото', content: 'text');
+      noteName = controller.workspace.orderedNotes.first;
+      final file = File('${tempDir.path}/pic.PNG')
+        ..writeAsBytesSync([137, 80, 78, 71]);
+      await controller.addAttachment(
+        note: noteName,
+        source: file,
+        displayName: 'фото.PNG',
+      );
+    });
+    final actions = _FakeFileActions();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: EditorScreen(
+          controller: controller,
+          fileActions: actions,
+          noteName: noteName,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Управлять'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Предпросмотр'), findsOneWidget);
+    final dirtyBefore = controller.settings.localDirty;
+    await tester.tap(find.byTooltip('Предпросмотр'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(actions.openedFiles, hasLength(1));
+    expect(actions.openedFiles.single.$1, contains('/Вложения/'));
+    expect(actions.openedFiles.single.$1, endsWith('.png'));
+    expect(actions.openedFiles.single.$2, 'image/png');
+    expect(controller.settings.localDirty, dirtyBefore);
   });
 
   testWidgets('home preview shows plain text without markdown markers', (
@@ -715,5 +805,411 @@ void main() {
       'file:///home/user/%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8/%D0%97%D0%B0%D0%BC%D0%B5%D1%82%D0%BA%D0%B8.apk',
     );
     expect(displaySavedLocation(uri), '/home/user/Загрузки/Заметки.apk');
+  });
+
+  Future<void> tapEditorLink(
+    WidgetTester tester,
+    String visibleText, {
+    int occurrence = 0,
+  }) async {
+    final editable = tester.widget<EditableText>(
+      find.byType(EditableText).last,
+    );
+    final text = editable.controller.text;
+    var offset = -1;
+    var from = 0;
+    for (var i = 0; i <= occurrence; i++) {
+      offset = text.indexOf(visibleText, from);
+      if (offset == -1) {
+        break;
+      }
+      from = offset + 1;
+    }
+    expect(offset, isNonNegative, reason: 'link text not found in editor');
+    final renderEditable = tester.allRenderObjects
+        .whereType<RenderEditable>()
+        .last;
+    final caret = renderEditable.getLocalRectForCaret(
+      TextPosition(offset: offset),
+    );
+    final origin = tester.getTopLeft(find.byType(EditableText).last);
+    await tester.tapAt(origin + caret.center);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'note link navigation keeps draft and shows draft dialog on return',
+    (tester) async {
+      enlargeView(tester);
+      final controller = await makeController(tester);
+      await tester.runAsync(() async {
+        await controller.createNote('Цель', content: 'B content');
+        await controller.createNote('Исходная', content: 'Ссылка на [[Цель]]');
+      });
+
+      await tester.pumpWidget(NotesApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Исходная'));
+      await tester.pumpAndSettle();
+
+      final editorField = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.hintText == 'Текст заметки…',
+      );
+      await tester.enterText(editorField, 'Ссылка на [[Цель]]\nчерновик');
+      await tester.pump();
+
+      await tapEditorLink(tester, 'Цель');
+      expect(find.text('Цель'), findsWidgets);
+      expect(find.text('B content'), findsWidgets);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Исходная'), findsOneWidget);
+
+      await tester.tap(find.text('Исходная'));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Найден несохранённый черновик'), findsOneWidget);
+      await tester.tap(find.text('Восстановить'));
+      await tester.pumpAndSettle();
+      final editable = tester.widget<EditableText>(
+        find.byType(EditableText).last,
+      );
+      expect(editable.controller.text, contains('черновик'));
+      expect(editable.controller.text, contains('[[Цель]]'));
+    },
+  );
+
+  testWidgets('saved note link navigation does not show draft dialog', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.runAsync(() async {
+      await controller.createNote('Цель', content: 'target');
+      await controller.createNote('Ссылка', content: '[[Цель]]');
+    });
+    await tester.pumpWidget(NotesApp(controller: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ссылка'));
+    await tester.pumpAndSettle();
+    await tapEditorLink(tester, 'Цель');
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ссылка'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Найден несохранённый черновик'), findsNothing);
+    expect(find.text('[[Цель]]'), findsWidgets);
+  });
+
+  testWidgets('attachment link opens preview and missing link reports error', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    final actions = _FakeFileActions();
+    late String noteName;
+    await tester.runAsync(() async {
+      await controller.createNote(
+        'Со ссылками',
+        content: '[[pic.png]] и [[Нет такой]]',
+      );
+      noteName = controller.workspace.orderedNotes.first;
+      final file = File('${tempDir.path}/pic.png')
+        ..writeAsBytesSync([137, 80, 78, 71]);
+      await controller.addAttachment(
+        note: noteName,
+        source: file,
+        displayName: 'pic.png',
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: EditorScreen(
+          controller: controller,
+          fileActions: actions,
+          noteName: noteName,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapEditorLink(tester, 'pic.png');
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(actions.openedFiles, hasLength(1));
+    expect(actions.openedFiles.single.$2, 'image/png');
+
+    await tapEditorLink(tester, 'Нет такой');
+    await tester.pump();
+    expect(find.textContaining('Ссылка не найдена'), findsOneWidget);
+  });
+
+  testWidgets('insert link action inserts note markup at cursor', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.runAsync(() async {
+      await controller.createNote('Цель');
+      await controller.createNote('Откуда', content: '');
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: EditorScreen(
+          controller: controller,
+          fileActions: _FakeFileActions(),
+          noteName: 'Откуда.txt',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Вставить ссылку'));
+    await tester.pumpAndSettle();
+    expect(find.text('Вставить ссылку'), findsOneWidget);
+    await tester.tap(find.text('Цель'));
+    await tester.pumpAndSettle();
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editable.controller.text, '[[Цель]]');
+  });
+
+  testWidgets('folders tree creates subfolders and opens nested notes', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.runAsync(() async {
+      await controller.createFolder('Работа');
+      await controller.createFolder('Работа/Проекты');
+      await controller.createNote(
+        'План',
+        content: 'nested content',
+        folder: 'Работа/Проекты',
+      );
+      await controller.createNote('Корень', content: 'root content');
+    });
+    await tester.pumpWidget(NotesApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Работа'), findsOneWidget);
+    expect(find.text('Проекты'), findsNothing);
+    expect(find.text('План'), findsNothing);
+    expect(find.text('Корень'), findsOneWidget);
+
+    await tester.tap(find.text('Работа'));
+    await tester.pumpAndSettle();
+    expect(find.text('Проекты'), findsOneWidget);
+    await tester.tap(find.text('Проекты'));
+    await tester.pumpAndSettle();
+    expect(find.text('План'), findsOneWidget);
+    await tester.tap(find.text('План'));
+    await tester.pumpAndSettle();
+    expect(find.text('nested content'), findsWidgets);
+
+    // Forbidden top-level attachments folder is rejected.
+    Object? error;
+    await tester.runAsync(() async {
+      try {
+        await controller.createFolder('Вложения');
+      } catch (e) {
+        error = e;
+      }
+    });
+    expect(error, isNotNull);
+  });
+
+  testWidgets('remote commits dialog renders newest first with dates', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    final commits = [
+      GitCommit(
+        sha: 'b' * 40,
+        shortSha: 'bbbbbbb',
+        author: 'Alice',
+        date: DateTime.utc(2026, 12, 20, 12, 30, 45),
+        subject: 'Newest commit',
+      ),
+      GitCommit(
+        sha: 'a' * 40,
+        shortSha: 'aaaaaaa',
+        author: 'Bob',
+        date: DateTime.utc(2026, 12, 19, 8, 5, 4),
+        subject: 'Older commit',
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: RemoteCommitsDialog(
+          controller: controller,
+          loader: () async => commits,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(RemoteCommitsDialog), findsOneWidget);
+    expect(find.text('Newest commit'), findsOneWidget);
+    expect(find.text('Older commit'), findsOneWidget);
+    expect(find.text('bbbbbbb'), findsOneWidget);
+    expect(find.text('aaaaaaa'), findsOneWidget);
+    final newestY = tester.getTopLeft(find.text('Newest commit')).dy;
+    final olderY = tester.getTopLeft(find.text('Older commit')).dy;
+    expect(newestY, lessThan(olderY));
+    expect(find.textContaining('· Alice'), findsOneWidget);
+    expect(find.textContaining(':45'), findsOneWidget);
+  });
+
+  testWidgets('remote commits dialog shows error and retry', (tester) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    var fail = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: RemoteCommitsDialog(
+          controller: controller,
+          loader: () async {
+            if (fail) {
+              throw const GitException(GitErrorCode.network, 'network');
+            }
+            return const [];
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Нет связи с Git-репозиторием.'), findsOneWidget);
+    fail = false;
+    await tester.tap(find.text('Обновить'));
+    await tester.pumpAndSettle();
+    expect(find.text('В ветке пока нет коммитов'), findsOneWidget);
+  });
+
+  testWidgets('settings has button that opens remote commits dialog', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: NotesTheme.light(),
+        home: SettingsScreen(
+          controller: controller,
+          fileActions: _FakeFileActions(),
+          remoteCommitsLoader: () async => const [],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Последние коммиты в облаке'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Последние коммиты в облаке'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RemoteCommitsDialog), findsOneWidget);
+    expect(find.textContaining('Последние коммиты в облаке ('), findsOneWidget);
+    expect(find.text('В ветке пока нет коммитов'), findsOneWidget);
+    await tester.tap(find.text('Закрыть'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('folders can be reordered by dragging handles', (tester) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.runAsync(() async {
+      await controller.createFolder('Первая');
+      await controller.createFolder('Вторая');
+    });
+    await tester.pumpWidget(NotesApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(controller.workspace.orderedFolders, ['Первая', 'Вторая']);
+    final handles = find.byIcon(Icons.drag_indicator);
+    expect(handles, findsNWidgets(2));
+    final firstRect = tester.getRect(handles.first);
+    final secondRect = tester.getRect(handles.last);
+    await tester.timedDrag(
+      handles.first,
+      Offset(0, secondRect.center.dy - firstRect.center.dy),
+      const Duration(milliseconds: 400),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.workspace.orderedFolders, ['Вторая', 'Первая']);
+  });
+
+  testWidgets('folders and notes interleave in unified drag order', (
+    tester,
+  ) async {
+    enlargeView(tester);
+    final controller = await makeController(tester);
+    await tester.runAsync(() async {
+      await controller.createFolder('Папка A');
+      await controller.createNote('Заметка', content: 'text');
+      await controller.createFolder('Папка B');
+    });
+    await tester.pumpWidget(NotesApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(controller.workspace.orderedItems, [
+      'Папка A',
+      'Заметка.txt',
+      'Папка B',
+    ]);
+    final folderA = tester.getTopLeft(find.text('Папка A')).dy;
+    final note = tester.getTopLeft(find.text('Заметка')).dy;
+    final folderB = tester.getTopLeft(find.text('Папка B')).dy;
+    expect(folderA, lessThan(note));
+    expect(note, lessThan(folderB));
+
+    final handles = find.byIcon(Icons.drag_indicator);
+    expect(handles, findsNWidgets(3));
+    final noteHandle = handles.at(1);
+    final handleRect = tester.getRect(noteHandle);
+    await tester.timedDrag(
+      noteHandle,
+      Offset(0, -(handleRect.height + 20)),
+      const Duration(milliseconds: 500),
+    );
+    await tester.pump();
+    for (var i = 0; i < 40; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(controller.workspace.orderedItems.first, 'Заметка.txt');
+    await tester.runAsync(
+      () => controller.reorderItems(controller.workspace.orderedItems),
+    );
+    await tester.pumpAndSettle();
+    final newNoteY = tester.getTopLeft(find.text('Заметка')).dy;
+    final newFolderAY = tester.getTopLeft(find.text('Папка A')).dy;
+    expect(newNoteY, lessThan(newFolderAY));
   });
 }

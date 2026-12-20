@@ -84,4 +84,30 @@ class NoteName {
   static bool sameName(String a, String b) {
     return a.toLowerCase() == b.toLowerCase();
   }
+
+  /// Validates a folder name segment (without separators).
+  static String? validateFolderSegment(String name) {
+    if (name.isEmpty) {
+      return 'Имя папки не может быть пустым.';
+    }
+    if (name.length > maxLength) {
+      return 'Имя папки слишком длинное (максимум $maxLength символов).';
+    }
+    if (name.trim().isEmpty) {
+      return 'Имя папки не может состоять из пробелов.';
+    }
+    if (name != name.trim()) {
+      return 'Имя папки не должно начинаться или заканчиваться пробелом.';
+    }
+    if (name.startsWith('.') || name.endsWith('.')) {
+      return 'Имя папки не должно начинаться или заканчиваться точкой.';
+    }
+    if (_invalidChars.hasMatch(name)) {
+      return r'Имя папки содержит запрещённые символы: < > : " / \ | ? *';
+    }
+    if (_reservedWindowsNames.contains(name.toLowerCase())) {
+      return 'Это имя зарезервировано системой Windows.';
+    }
+    return null;
+  }
 }

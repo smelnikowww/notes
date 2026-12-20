@@ -13,6 +13,7 @@ import 'attachment_names.dart';
 import 'config.dart';
 import 'default_readme.dart';
 import 'note_name.dart';
+import 'note_path.dart';
 
 enum WorkspaceErrorCode {
   readmeMissing,
@@ -20,6 +21,9 @@ enum WorkspaceErrorCode {
   noteNotFound,
   noteAlreadyExists,
   invalidNoteName,
+  invalidFolderName,
+  folderNotFound,
+  folderAlreadyExists,
   attachmentNotFound,
   attachmentExists,
   attachmentSourceNotFound,
@@ -52,6 +56,9 @@ class NotesWorkspace {
   NotesConfig get config => _config;
   String get readme => _readme;
   List<String> get orderedNotes => List.unmodifiable(_config.order);
+  List<String> get orderedFolders => List.unmodifiable(_config.folders);
+  List<String> get orderedItems => List.unmodifiable(_config.items);
+  List<String> get folders => orderedFolders;
   List<String> get noteNames => List.unmodifiable(_notes.keys);
   Map<String, String> get noteContents => Map.unmodifiable(_notes);
 
@@ -134,32 +141,60 @@ class NotesWorkspace {
       );
     }
 
-    // Discover notes and reject case-insensitive duplicates.
+    // Discover notes and folders recursively and reject duplicates / invalid names.
     final notes = <String, String>{};
     final lowerNames = <String, String>{};
-    for (final entity in root.listSync(followLinks: false)) {
-      if (entity is! File) {
-        continue;
+    final discoveredFolders = <String>{};
+
+    Future<void> scan(Directory dir, String relFolder) async {
+      final entities = dir.listSync(followLinks: false)
+        ..sort((a, b) {
+          final an = a.path.split(Platform.pathSeparator).last.toLowerCase();
+          final bn = b.path.split(Platform.pathSeparator).last.toLowerCase();
+          return an.compareTo(bn);
+        });
+      for (final entity in entities) {
+        final name = entity.path.split(Platform.pathSeparator).last;
+        if (entity is Directory) {
+          if (relFolder.isEmpty &&
+              name.toLowerCase() ==
+                  ArchiveLayout.attachmentsDirName.toLowerCase()) {
+            continue;
+          }
+          final folderPath = NotePath.join(relFolder, name);
+          final error = NotePath.validateFolderPath(folderPath);
+          if (error != null) {
+            throw WorkspaceException(
+              WorkspaceErrorCode.invalidFolderName,
+              error,
+            );
+          }
+          discoveredFolders.add(folderPath);
+          await scan(entity, folderPath);
+        } else if (entity is File) {
+          if (!name.endsWith(NoteName.extension)) {
+            continue;
+          }
+          final notePath = NotePath.join(relFolder, name);
+          final error = NotePath.validateNotePath(notePath);
+          if (error != null) {
+            throw WorkspaceException(WorkspaceErrorCode.invalidNoteName, error);
+          }
+          final lower = notePath.toLowerCase();
+          final duplicate = lowerNames[lower];
+          if (duplicate != null) {
+            throw WorkspaceException(
+              WorkspaceErrorCode.noteAlreadyExists,
+              'Заметки с одинаковыми именами недопустимы: $duplicate и $notePath',
+            );
+          }
+          lowerNames[lower] = notePath;
+          notes[notePath] = await entity.readAsString();
+        }
       }
-      final name = entity.path.split(Platform.pathSeparator).last;
-      if (!name.endsWith(NoteName.extension)) {
-        continue;
-      }
-      final error = NoteName.validate(name);
-      if (error != null) {
-        throw WorkspaceException(WorkspaceErrorCode.invalidNoteName, error);
-      }
-      final lower = name.toLowerCase();
-      final duplicate = lowerNames[lower];
-      if (duplicate != null) {
-        throw WorkspaceException(
-          WorkspaceErrorCode.noteAlreadyExists,
-          'Заметки с одинаковыми именами недопустимы: $duplicate и $name',
-        );
-      }
-      lowerNames[lower] = name;
-      notes[name] = await entity.readAsString();
     }
+
+    await scan(root, '');
 
     // Reconcile order: keep existing entries in configured order, append
     // newly discovered notes at the end, drop entries for missing files.
@@ -175,13 +210,31 @@ class NotesWorkspace {
           ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     reconciledOrder.addAll(remaining);
 
+    // Reconcile folders: keep configured existing folders first, then add
+    // discovered folders so empty directories are preserved in config.json.
+    final reconciledFolders = <String>[];
+    final seenFolders = <String>{};
+    for (final folder in config.folders) {
+      if (discoveredFolders.contains(folder) &&
+          seenFolders.add(folder.toLowerCase())) {
+        reconciledFolders.add(folder);
+      }
+    }
+    final sortedFolders = discoveredFolders.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    for (final folder in sortedFolders) {
+      if (seenFolders.add(folder.toLowerCase())) {
+        reconciledFolders.add(folder);
+      }
+    }
+
     // Validate attachment metadata references and safe storage extension.
     for (final meta in config.attachments.values.toList()) {
-      final noteError = NoteName.validate(meta.note);
+      final noteError = NotePath.validateNotePath(meta.note);
       if (noteError != null) {
         throw WorkspaceException(
           WorkspaceErrorCode.invalidConfig,
-          'Вложение "${meta.id}" ссылается на недопустимое имя заметки: ${meta.note}',
+          'Вложение "${meta.id}" ссылается на недопустимый путь заметки: ${meta.note} ($noteError)',
         );
       }
       final ext = AttachmentNames.storageExtension(meta.name, meta.ext);
@@ -191,9 +244,34 @@ class NotesWorkspace {
       }
     }
 
+    // Reconcile unified item order: notes and folders can interleave.
+    final reconciledItems = <String>[];
+    final seenItems = <String>{};
+    bool isKnownItem(String item) =>
+        notes.containsKey(item) || discoveredFolders.contains(item);
+    for (final item in config.items) {
+      if (isKnownItem(item) && seenItems.add(item.toLowerCase())) {
+        reconciledItems.add(item);
+      }
+    }
+    for (final note in reconciledOrder) {
+      if (seenItems.add(note.toLowerCase())) {
+        reconciledItems.add(note);
+      }
+    }
+    for (final folder in reconciledFolders) {
+      if (seenItems.add(folder.toLowerCase())) {
+        reconciledItems.add(folder);
+      }
+    }
+
     return NotesWorkspace._(
       root,
-      config.copyWith(order: reconciledOrder),
+      config.copyWith(
+        order: reconciledOrder,
+        folders: reconciledFolders,
+        items: reconciledItems,
+      ),
       readme,
       notes,
     );
@@ -210,23 +288,346 @@ class NotesWorkspace {
     return content;
   }
 
-  Future<void> createNote(String title, {String content = ''}) async {
+  File _fileForNote(String notePath) {
+    return File(
+      '${root.path}${Platform.pathSeparator}${NotePath.toOsPath(notePath)}',
+    );
+  }
+
+  Directory _dirForFolder(String folderPath) {
+    return Directory(
+      '${root.path}${Platform.pathSeparator}${NotePath.toOsPath(folderPath)}',
+    );
+  }
+
+  Future<void> createNote(
+    String title, {
+    String content = '',
+    String folder = '',
+  }) async {
     final name = NoteName.normalize(title);
     final error = NoteName.validate(name);
     if (error != null) {
       throw WorkspaceException(WorkspaceErrorCode.invalidNoteName, error);
     }
-    _ensureUniqueName(name);
-    await AtomicFile.writeString(File('${root.path}/$name'), content);
-    _notes[name] = content;
-    _config = _config.copyWith(order: [..._config.order, name]);
+    if (folder.isNotEmpty) {
+      final folderError = NotePath.validateFolderPath(folder);
+      if (folderError != null) {
+        throw WorkspaceException(
+          WorkspaceErrorCode.invalidFolderName,
+          folderError,
+        );
+      }
+      await _requireFolder(folder);
+    }
+    final notePath = NotePath.join(folder, name);
+    final pathError = NotePath.validateNotePath(notePath);
+    if (pathError != null) {
+      throw WorkspaceException(WorkspaceErrorCode.invalidNoteName, pathError);
+    }
+    _ensureUniqueNotePath(notePath);
+    await AtomicFile.writeString(_fileForNote(notePath), content);
+    _notes[notePath] = content;
+    _config = _config.copyWith(
+      order: [..._config.order, notePath],
+      items: [..._config.items, notePath],
+    );
     await _persistConfig();
   }
 
   Future<void> saveNote(String name, String content) async {
     _requireNote(name);
-    await AtomicFile.writeString(File('${root.path}/$name'), content);
+    await AtomicFile.writeString(_fileForNote(name), content);
     _notes[name] = content;
+  }
+
+  Future<void> createFolder(String folderPath) async {
+    final error = NotePath.validateFolderPath(folderPath);
+    if (error != null) {
+      throw WorkspaceException(WorkspaceErrorCode.invalidFolderName, error);
+    }
+    if (folderPath.isEmpty) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.invalidFolderName,
+        'Имя папки не может быть пустым.',
+      );
+    }
+    for (final existing in _config.folders) {
+      if (NotePath.samePath(existing, folderPath)) {
+        throw WorkspaceException(
+          WorkspaceErrorCode.folderAlreadyExists,
+          'Папка уже существует: $folderPath',
+        );
+      }
+    }
+    final createParts = folderPath.split('/');
+    for (var i = 1; i < createParts.length; i++) {
+      final ancestor = createParts.take(i).join('/');
+      for (final existing in _config.folders) {
+        if (NotePath.samePath(existing, ancestor) && existing != ancestor) {
+          throw WorkspaceException(
+            WorkspaceErrorCode.folderAlreadyExists,
+            'Папка уже существует с другим регистром: $existing',
+          );
+        }
+      }
+    }
+    final existingType = await FileSystemEntity.type(
+      _dirForFolder(folderPath).path,
+    );
+    if (existingType != FileSystemEntityType.notFound) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.folderAlreadyExists,
+        'Папка уже существует: $folderPath',
+      );
+    }
+    // Ensure no ancestor path is occupied by a note file.
+    final parts = folderPath.split('/');
+    for (var i = 1; i <= parts.length; i++) {
+      final ancestor = parts.take(i).join('/');
+      if (_notes.keys.any(
+        (note) => note.toLowerCase() == ancestor.toLowerCase(),
+      )) {
+        throw WorkspaceException(
+          WorkspaceErrorCode.folderAlreadyExists,
+          'Путь занят заметкой: $ancestor',
+        );
+      }
+    }
+    try {
+      await _dirForFolder(folderPath).create(recursive: true);
+    } on FileSystemException catch (error) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.ioFailure,
+        'Не удалось создать папку: $folderPath',
+        cause: error,
+      );
+    }
+    final updatedFolders = List<String>.from(_config.folders);
+    final updatedItems = List<String>.from(_config.items);
+    final seen = updatedFolders.map((f) => f.toLowerCase()).toSet();
+    final seenItems = updatedItems.map((f) => f.toLowerCase()).toSet();
+    var current = '';
+    for (final part in parts) {
+      current = NotePath.join(current, part);
+      if (seen.add(current.toLowerCase())) {
+        updatedFolders.add(current);
+        if (seenItems.add(current.toLowerCase())) {
+          updatedItems.add(current);
+        }
+      }
+    }
+    _config = _config.copyWith(folders: updatedFolders, items: updatedItems);
+    await _persistConfig();
+  }
+
+  Future<void> renameFolder(String oldPath, String newName) async {
+    final oldError = NotePath.validateFolderPath(oldPath);
+    if (oldError != null) {
+      throw WorkspaceException(WorkspaceErrorCode.invalidFolderName, oldError);
+    }
+    if (oldPath.isEmpty) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.invalidFolderName,
+        'Нельзя переименовать корень.',
+      );
+    }
+    await _requireFolder(oldPath);
+    if (newName.isEmpty || newName.contains('/') || newName.contains(r'\')) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.invalidFolderName,
+        'Имя папки не должно содержать разделители пути.',
+      );
+    }
+    final segmentError = NoteName.validateFolderSegment(newName);
+    if (segmentError != null) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.invalidFolderName,
+        segmentError,
+      );
+    }
+    final newPath = NotePath.join(NotePath.parent(oldPath), newName);
+    final pathError = NotePath.validateFolderPath(newPath);
+    if (pathError != null) {
+      throw WorkspaceException(WorkspaceErrorCode.invalidFolderName, pathError);
+    }
+    if (newPath == oldPath) {
+      return;
+    }
+    final count = _config.folders.length;
+    for (var i = 0; i < count; i++) {
+      final folder = _config.folders[i];
+      if (folder == oldPath || NotePath.isUnderFolder(folder, oldPath)) {
+        final candidate = NotePath.replaceFolderPrefix(
+          folder,
+          oldPath,
+          newPath,
+        );
+        if (candidate.toLowerCase() != folder.toLowerCase()) {
+          _ensureUniqueFolderPath(candidate, ignore: folder);
+        }
+      }
+    }
+    final oldDir = _dirForFolder(oldPath);
+    final newDir = _dirForFolder(newPath);
+    if (await newDir.exists() && newPath != oldPath) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.folderAlreadyExists,
+        'Папка уже существует: $newPath',
+      );
+    }
+    try {
+      await oldDir.rename(newDir.path);
+    } on FileSystemException {
+      final temp = Directory(
+        '${root.path}${Platform.pathSeparator}.rename-folder-$pid-${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
+      await oldDir.rename(temp.path);
+      await temp.rename(newDir.path);
+    }
+    final updatedNotes = <String, String>{};
+    for (final entry in _notes.entries) {
+      updatedNotes[NotePath.replaceFolderPrefix(entry.key, oldPath, newPath)] =
+          entry.value;
+    }
+    _notes
+      ..clear()
+      ..addAll(updatedNotes);
+    final newOrder = _config.order
+        .map((item) => NotePath.replaceFolderPrefix(item, oldPath, newPath))
+        .toList();
+    final updatedAttachments = <String, AttachmentMeta>{
+      for (final entry in _config.attachments.entries)
+        entry.key:
+            entry.value.note == oldPath ||
+                NotePath.isUnderFolder(entry.value.note, oldPath)
+            ? entry.value.copyWith(
+                note: NotePath.replaceFolderPrefix(
+                  entry.value.note,
+                  oldPath,
+                  newPath,
+                ),
+              )
+            : entry.value,
+    };
+    final updatedFolders = _config.folders
+        .map((item) => NotePath.replaceFolderPrefix(item, oldPath, newPath))
+        .toList();
+    final updatedItems = _config.items
+        .map((item) => NotePath.replaceFolderPrefix(item, oldPath, newPath))
+        .toList();
+    _config = _config.copyWith(
+      order: newOrder,
+      attachments: updatedAttachments,
+      folders: updatedFolders,
+      items: updatedItems,
+    );
+    await _persistConfig();
+  }
+
+  Future<void> deleteFolder(String folderPath) async {
+    final error = NotePath.validateFolderPath(folderPath);
+    if (error != null) {
+      throw WorkspaceException(WorkspaceErrorCode.invalidFolderName, error);
+    }
+    if (folderPath.isEmpty) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.invalidFolderName,
+        'Нельзя удалить корень.',
+      );
+    }
+    await _requireFolder(folderPath);
+    final affectedNotes = _notes.keys
+        .where((note) => NotePath.isUnderFolder(note, folderPath))
+        .toList();
+    final removedAttachmentIds = <String>[];
+    for (final id in _config.attachments.keys.toList()) {
+      final meta = _config.attachments[id]!;
+      if (affectedNotes.contains(meta.note)) {
+        removedAttachmentIds.add(id);
+      }
+    }
+    for (final id in removedAttachmentIds) {
+      final meta = _config.attachments[id]!;
+      final file = await attachmentFileFor(meta);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+    final dir = _dirForFolder(folderPath);
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+    for (final note in affectedNotes) {
+      _notes.remove(note);
+    }
+    final updatedAttachments = Map<String, AttachmentMeta>.from(
+      _config.attachments,
+    )..removeWhere((id, _) => removedAttachmentIds.contains(id));
+    final updatedOrder = _config.order
+        .where((note) => !affectedNotes.contains(note))
+        .toList();
+    final updatedFolders = _config.folders
+        .where(
+          (folder) =>
+              folder != folderPath &&
+              !NotePath.isUnderFolder(folder, folderPath),
+        )
+        .toList();
+    final updatedItems = _config.items
+        .where(
+          (item) =>
+              item != folderPath && !NotePath.isUnderFolder(item, folderPath),
+        )
+        .toList();
+    _config = _config.copyWith(
+      order: updatedOrder,
+      attachments: updatedAttachments,
+      folders: updatedFolders,
+      items: updatedItems,
+    );
+    await _persistConfig();
+  }
+
+  Future<void> moveNote(String notePath, String targetFolder) async {
+    _requireNote(notePath);
+    if (targetFolder.isNotEmpty) {
+      final error = NotePath.validateFolderPath(targetFolder);
+      if (error != null) {
+        throw WorkspaceException(WorkspaceErrorCode.invalidFolderName, error);
+      }
+      await _requireFolder(targetFolder);
+    }
+    final newPath = NotePath.join(targetFolder, NotePath.baseName(notePath));
+    final pathError = NotePath.validateNotePath(newPath);
+    if (pathError != null) {
+      throw WorkspaceException(WorkspaceErrorCode.invalidNoteName, pathError);
+    }
+    if (newPath == notePath) {
+      return;
+    }
+    _ensureUniqueNotePath(newPath, ignore: notePath);
+    await _renameNoteFile(notePath, newPath);
+    final content = _notes.remove(notePath)!;
+    _notes[newPath] = content;
+    final newOrder = _config.order
+        .map((item) => item == notePath ? newPath : item)
+        .toList();
+    final updatedAttachments = <String, AttachmentMeta>{
+      for (final entry in _config.attachments.entries)
+        entry.key: entry.value.note == notePath
+            ? entry.value.copyWith(note: newPath)
+            : entry.value,
+    };
+    final updatedItems = _config.items
+        .map((item) => item == notePath ? newPath : item)
+        .toList();
+    _config = _config.copyWith(
+      order: newOrder,
+      attachments: updatedAttachments,
+      items: updatedItems,
+    );
+    await _persistConfig();
   }
 
   Future<void> renameNote(String oldName, String newTitle) async {
@@ -236,42 +637,57 @@ class NotesWorkspace {
     if (error != null) {
       throw WorkspaceException(WorkspaceErrorCode.invalidNoteName, error);
     }
-    if (newName != oldName) {
-      _ensureUniqueName(newName, ignore: oldName);
-      final oldFile = File('${root.path}/$oldName');
-      final newFile = File('${root.path}/$newName');
-      try {
-        await oldFile.rename(newFile.path);
-      } on FileSystemException {
-        // Case-only rename on case-insensitive filesystems needs a temp hop.
-        final temp = File(
-          '${root.path}/.rename-$pid-${DateTime.now().microsecondsSinceEpoch}.tmp',
-        );
-        await oldFile.rename(temp.path);
-        await temp.rename(newFile.path);
-      }
+    final newPath = NotePath.join(NotePath.parent(oldName), newName);
+    if (newPath == oldName) {
+      return;
     }
+    final pathError = NotePath.validateNotePath(newPath);
+    if (pathError != null) {
+      throw WorkspaceException(WorkspaceErrorCode.invalidNoteName, pathError);
+    }
+    _ensureUniqueNotePath(newPath, ignore: oldName);
+    await _renameNoteFile(oldName, newPath);
     final content = _notes.remove(oldName)!;
-    _notes[newName] = content;
+    _notes[newPath] = content;
     final newOrder = _config.order
-        .map((name) => name == oldName ? newName : name)
+        .map((name) => name == oldName ? newPath : name)
         .toList();
     final updatedAttachments = <String, AttachmentMeta>{
       for (final entry in _config.attachments.entries)
         entry.key: entry.value.note == oldName
-            ? entry.value.copyWith(note: newName)
+            ? entry.value.copyWith(note: newPath)
             : entry.value,
     };
+    final updatedItems = _config.items
+        .map((item) => item == oldName ? newPath : item)
+        .toList();
     _config = _config.copyWith(
       order: newOrder,
       attachments: updatedAttachments,
+      items: updatedItems,
     );
     await _persistConfig();
   }
 
+  Future<void> _renameNoteFile(String oldPath, String newPath) async {
+    final oldFile = _fileForNote(oldPath);
+    final newFile = _fileForNote(newPath);
+    await newFile.parent.create(recursive: true);
+    try {
+      await oldFile.rename(newFile.path);
+    } on FileSystemException {
+      // Case-only rename on case-insensitive filesystems needs a temp hop.
+      final temp = File(
+        '${root.path}${Platform.pathSeparator}.rename-$pid-${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
+      await oldFile.rename(temp.path);
+      await temp.rename(newFile.path);
+    }
+  }
+
   Future<void> deleteNote(String name) async {
     _requireNote(name);
-    final file = File('${root.path}/$name');
+    final file = _fileForNote(name);
     if (await file.exists()) {
       await file.delete();
     }
@@ -295,7 +711,34 @@ class NotesWorkspace {
     _config = _config.copyWith(
       order: _config.order.where((item) => item != name).toList(),
       attachments: attachments,
+      items: _config.items.where((item) => item != name).toList(),
     );
+    await _persistConfig();
+  }
+
+  Future<void> reorderFolders(List<String> newOrder) async {
+    if (newOrder.length != _config.folders.length) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.invalidFolderName,
+        'Новый порядок должен содержать все папки.',
+      );
+    }
+    final seen = <String>{};
+    for (final folder in newOrder) {
+      if (!_config.folders.contains(folder) ||
+          !seen.add(folder.toLowerCase())) {
+        throw WorkspaceException(
+          WorkspaceErrorCode.invalidFolderName,
+          'Некорректный порядок папок: $folder',
+        );
+      }
+    }
+    final folderSet = _config.folders.toSet();
+    var index = 0;
+    final updatedItems = _config.items
+        .map((item) => folderSet.contains(item) ? newOrder[index++] : item)
+        .toList();
+    _config = _config.copyWith(folders: List.of(newOrder), items: updatedItems);
     await _persistConfig();
   }
 
@@ -315,8 +758,132 @@ class NotesWorkspace {
         );
       }
     }
-    _config = _config.copyWith(order: List.of(newOrder));
+    final noteSet = _notes.keys.toSet();
+    var index = 0;
+    final updatedItems = _config.items
+        .map((item) => noteSet.contains(item) ? newOrder[index++] : item)
+        .toList();
+    _config = _config.copyWith(order: List.of(newOrder), items: updatedItems);
     await _persistConfig();
+  }
+
+  /// Reorders notes and folders together at all levels.
+  Future<void> reorderItems(List<String> newItems) async {
+    final noteSet = _notes.keys.toSet();
+    final folderSet = _config.folders.toSet();
+    if (newItems.length != noteSet.length + folderSet.length) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.invalidNoteName,
+        'Новый порядок должен содержать все заметки и папки.',
+      );
+    }
+    final seen = <String>{};
+    for (final item in newItems) {
+      final known = noteSet.contains(item) || folderSet.contains(item);
+      if (!known || !seen.add(item.toLowerCase())) {
+        throw WorkspaceException(
+          WorkspaceErrorCode.invalidNoteName,
+          'Некорректный порядок элементов: $item',
+        );
+      }
+    }
+    final newOrder = newItems.where(noteSet.contains).toList();
+    final newFolders = newItems.where(folderSet.contains).toList();
+    _config = _config.copyWith(
+      order: newOrder,
+      folders: newFolders,
+      items: List.of(newItems),
+    );
+    await _persistConfig();
+  }
+
+  String? resolveNoteLink(String rawTarget, {String? fromNote}) {
+    final target = rawTarget.trim();
+    if (target.isEmpty) {
+      return null;
+    }
+    final targetLower = target.toLowerCase();
+    final targetWithExt = targetLower.endsWith(NoteName.extension)
+        ? targetLower
+        : '$targetLower${NoteName.extension}';
+    final targetWithoutExt = targetLower.endsWith(NoteName.extension)
+        ? targetLower.substring(
+            0,
+            targetLower.length - NoteName.extension.length,
+          )
+        : targetLower;
+
+    String? findExact(String pathLower) {
+      for (final note in _notes.keys) {
+        if (note.toLowerCase() == pathLower) {
+          return note;
+        }
+      }
+      return null;
+    }
+
+    var match = findExact(targetLower) ?? findExact(targetWithExt);
+    if (match != null) {
+      return match;
+    }
+    if (!target.contains('/')) {
+      final parent = fromNote == null ? '' : NotePath.parent(fromNote);
+      if (parent.isNotEmpty) {
+        final sibling = NotePath.join(parent, target);
+        match =
+            findExact(sibling.toLowerCase()) ??
+            findExact('${sibling.toLowerCase()}${NoteName.extension}');
+        if (match != null) {
+          return match;
+        }
+      }
+      match = findExact(targetWithExt);
+      if (match != null) {
+        return match;
+      }
+    }
+
+    final byBase = _notes.keys.where((note) {
+      final lower = note.toLowerCase();
+      if (lower == targetWithExt || lower == targetLower) {
+        return true;
+      }
+      final stem = lower.endsWith(NoteName.extension)
+          ? lower.substring(0, lower.length - NoteName.extension.length)
+          : lower;
+      final base = NotePath.baseName(stem);
+      return base == targetWithoutExt || base == targetLower;
+    }).toList();
+    if (byBase.length == 1) {
+      return byBase.first;
+    }
+    return null;
+  }
+
+  AttachmentMeta? resolveAttachmentLink(
+    String rawTarget, {
+    required String notePath,
+  }) {
+    final target = rawTarget.trim();
+    if (target.isEmpty) {
+      return null;
+    }
+    final lower = target.toLowerCase();
+    final attachments = attachmentsForNote(notePath);
+    for (final meta in attachments) {
+      final ext = AttachmentNames.storageExtension(meta.name, meta.ext);
+      if (meta.id.toLowerCase() == lower ||
+          '${meta.id}.$ext'.toLowerCase() == lower) {
+        return meta;
+      }
+    }
+    final byName = attachments
+        .where((meta) => meta.name.toLowerCase() == lower)
+        .toList();
+    if (byName.length == 1) {
+      return byName.first;
+    }
+    return null;
   }
 
   List<AttachmentMeta> attachmentsForNote(String note) {
@@ -466,6 +1033,7 @@ class NotesWorkspace {
       sourceDir: root,
       targetFile: targetArchive,
       password: password,
+      rootFolderName: ArchiveLayout.notesRootDirName,
     );
   }
 
@@ -479,6 +1047,7 @@ class NotesWorkspace {
       archive: archive,
       destination: destination,
       password: password,
+      expectedRootFolder: ArchiveLayout.notesRootDirName,
     );
     return load(destination);
   }
@@ -518,15 +1087,39 @@ class NotesWorkspace {
     }
   }
 
-  void _ensureUniqueName(String name, {String? ignore}) {
+  Future<void> _requireFolder(String folderPath) async {
+    final exists = await _dirForFolder(folderPath).exists();
+    if (!exists) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.folderNotFound,
+        'Папка не найдена: $folderPath',
+      );
+    }
+  }
+
+  void _ensureUniqueNotePath(String path, {String? ignore}) {
     for (final existing in _notes.keys) {
       if (ignore != null && existing == ignore) {
         continue;
       }
-      if (NoteName.sameName(existing, name)) {
+      if (NotePath.samePath(existing, path)) {
         throw WorkspaceException(
           WorkspaceErrorCode.noteAlreadyExists,
-          'Заметка с таким именем уже существует: $name',
+          'Заметка с таким путём уже существует: $path',
+        );
+      }
+    }
+  }
+
+  void _ensureUniqueFolderPath(String path, {String? ignore}) {
+    for (final existing in _config.folders) {
+      if (ignore != null && existing == ignore) {
+        continue;
+      }
+      if (NotePath.samePath(existing, path)) {
+        throw WorkspaceException(
+          WorkspaceErrorCode.folderAlreadyExists,
+          'Папка уже существует: $path',
         );
       }
     }

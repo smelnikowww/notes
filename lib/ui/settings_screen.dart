@@ -1,19 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../core/sync/git_models.dart';
 import 'backup_helper.dart';
 import 'archive_tool_screen.dart';
 import 'file_actions.dart';
+import 'remote_commits_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.controller,
     required this.fileActions,
+    this.remoteCommitsLoader,
   });
 
   final AppController controller;
   final FileActions fileActions;
+  final Future<List<GitCommit>> Function()? remoteCommitsLoader;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -163,6 +167,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _showRemoteCommits() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => RemoteCommitsDialog(
+        controller: controller,
+        loader: widget.remoteCommitsLoader,
+      ),
+    );
+  }
+
   Future<void> _switchBranch() async {
     final branchController = TextEditingController(
       text: controller.settings.branch,
@@ -300,6 +314,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onPressed: controller.busy ? null : _switchBranch,
                   child: const Text('Сменить'),
                 ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.history),
+                title: const Text('Последние коммиты в облаке'),
+                subtitle: const Text(
+                  'Загрузить актуальные 50 коммитов из удалённого репозитория',
+                ),
+                onTap: controller.busy ? null : _showRemoteCommits,
               ),
               ListTile(
                 title: const Text('Последняя синхронизация'),

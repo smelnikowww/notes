@@ -50,6 +50,7 @@ class GitBridge {
             "initRepository" -> initRepository(args)
             "fetch" -> fetch(args)
             "remoteHead" -> remoteHead(args)
+            "remoteCommits" -> remoteCommits(args)
             "fetchAndInspect" -> fetchAndInspect(args)
             "commitFile" -> commitFile(args)
             "push" -> push(args)
@@ -200,6 +201,35 @@ class GitBridge {
         val repo = openRepo(args)
         repo.use {
             return it.resolve("refs/remotes/origin/${branch(args)}")?.name
+        }
+    }
+
+    private fun remoteCommits(args: Map<String, Any?>): List<Map<String, Any?>> {
+        Git.open(repoDir(args)).use { git ->
+            fetchWithGit(git, credentials(args))
+            val repo = git.repository
+            val branch = branch(args)
+            val ref = repo.resolve("refs/remotes/origin/$branch")
+                ?: throw GitBridgeException("branchMissing", "В удалённом репозитории нет ветки $branch.")
+            val rawLimit = args["limit"]
+            val limit = ((rawLimit as? Number)?.toInt() ?: 50).coerceIn(1, 200)
+            val commits = ArrayList<Map<String, Any?>>()
+            RevWalk(repo).use { rw ->
+                rw.markStart(rw.parseCommit(ref))
+                for (commit in rw) {
+                    if (commits.size >= limit) break
+                    commits.add(
+                        mapOf(
+                            "sha" to commit.name,
+                            "shortSha" to commit.abbreviate(7).name(),
+                            "author" to commit.authorIdent.name,
+                            "dateMillis" to commit.authorIdent.`when`.time,
+                            "subject" to commit.shortMessage
+                        )
+                    )
+                }
+            }
+            return commits
         }
     }
 

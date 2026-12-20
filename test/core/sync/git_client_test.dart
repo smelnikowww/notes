@@ -396,4 +396,49 @@ void main() {
       expect(error.stderr, isNot(contains(token)));
     }
   });
+
+  test(
+    'remoteCommits fetches fresh remote history, newest first, max 50',
+    () async {
+      final a = await initDevice('a');
+      for (var i = 1; i <= 55; i++) {
+        await writeAndCommit(a, 'v$i', message: 'Commit $i');
+      }
+      await client.push(repoDir: a, branch: 'main');
+
+      final b = await initDevice('b');
+      final commits = await client.remoteCommits(repoDir: b, branch: 'main');
+      expect(commits, hasLength(50));
+      expect(commits.first.subject, 'Commit 55');
+      expect(commits.last.subject, 'Commit 6');
+      expect(commits.first.shortSha, hasLength(7));
+      expect(commits.first.author, 'Notes');
+      for (var i = 1; i < commits.length; i++) {
+        expect(commits[i - 1].date.isBefore(commits[i].date), isFalse);
+      }
+
+      // Another device pushes; the next call must fetch fresh data.
+      await writeAndCommit(a, 'v56', message: 'Fresh remote commit');
+      await client.push(repoDir: a, branch: 'main');
+      final refreshed = await client.remoteCommits(
+        repoDir: b,
+        branch: 'main',
+        limit: 10,
+      );
+      expect(refreshed, hasLength(10));
+      expect(refreshed.first.subject, 'Fresh remote commit');
+      expect(refreshed.last.subject, 'Commit 47');
+
+      await expectLater(
+        client.remoteCommits(repoDir: b, branch: 'missing'),
+        throwsA(
+          isA<GitException>().having(
+            (e) => e.code,
+            'code',
+            GitErrorCode.branchMissing,
+          ),
+        ),
+      );
+    },
+  );
 }

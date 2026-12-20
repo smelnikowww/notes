@@ -273,6 +273,71 @@ class GitClient implements GitOperations {
   }
 
   @override
+  Future<List<GitCommit>> remoteCommits({
+    required Directory repoDir,
+    required String branch,
+    GitAuth? auth,
+    int limit = 50,
+  }) async {
+    await validateBranchName(branch);
+    await fetch(branch: branch, auth: auth, repoDir: repoDir);
+    final remote = await remoteHead(branch, repoDir: repoDir);
+    if (remote == null) {
+      throw GitException(
+        GitErrorCode.branchMissing,
+        'В удалённом репозитории нет ветки $branch.',
+      );
+    }
+    final safeLimit = limit.clamp(1, 200);
+    final result = await _run(
+      [
+        'log',
+        '--max-count=$safeLimit',
+        '--date=iso-strict',
+        '--format=%H%x1f%h%x1f%aI%x1f%an%x1f%s%x1e',
+        'refs/remotes/origin/$branch',
+      ],
+      workingDirectory: repoDir.path,
+      allowFailure: true,
+    );
+    if (result.exitCode != 0) {
+      throw _mapFailure(
+        result,
+        auth,
+        'Не удалось получить список коммитов из облака.',
+      );
+    }
+    final commits = <GitCommit>[];
+    for (final record in result.stdout.split('\x1e')) {
+      final trimmed = record.replaceAll(RegExp(r'^\r?\n|\r?\n$'), '');
+      if (trimmed.trim().isEmpty) {
+        continue;
+      }
+      final parts = trimmed.split('\x1f');
+      if (parts.length < 5) {
+        continue;
+      }
+      final date = DateTime.tryParse(parts[2].trim());
+      if (date == null) {
+        continue;
+      }
+      commits.add(
+        GitCommit(
+          sha: parts[0].trim(),
+          shortSha: parts[1].trim(),
+          date: date.toUtc(),
+          author: parts[3].trim(),
+          subject: parts.sublist(4).join('\x1f'),
+        ),
+      );
+      if (commits.length >= safeLimit) {
+        break;
+      }
+    }
+    return commits;
+  }
+
+  @override
   Future<SyncSnapshot> fetchAndInspect({
     required Directory repoDir,
     required String branch,
