@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:notes/core/state/book_meta.dart';
 import 'package:notes/core/state/default_readme.dart';
 import 'package:notes/core/state/workspace.dart';
 
@@ -30,7 +32,7 @@ void main() {
     expect(ws.readme, defaultArchiveReadme);
     expect(
       File('${root.path}/config.json').readAsStringSync(),
-      contains('"schemaVersion": 2'),
+      contains('"schemaVersion": 3'),
     );
   });
 
@@ -393,7 +395,13 @@ void main() {
       final ws = await NotesWorkspace.createEmpty(
         Directory('${tempDir.path}/folders-reserved'),
       );
-      for (final name in ['Вложения', 'вложения', 'ВЛОЖЕНИЯ']) {
+      for (final name in [
+        'Вложения',
+        'вложения',
+        'ВЛОЖЕНИЯ',
+        'Книги',
+        'книги',
+      ]) {
         await expectLater(
           ws.createFolder(name),
           throwsA(
@@ -412,6 +420,7 @@ void main() {
       );
       await ws.createFolder('Работа');
       await ws.createFolder('Работа/Вложения');
+      await ws.createFolder('Работа/Книги');
       await ws.createNote('Файл', folder: 'Работа/Вложения');
       expect(ws.readNote('Работа/Вложения/Файл.txt'), isEmpty);
       expect(await Directory('${ws.root.path}/Вложения').exists(), isFalse);
@@ -557,7 +566,7 @@ void main() {
       ]);
       expect(ws.orderedFolders, ['Папка', 'Папка/Подпапка']);
       expect(ws.readNote('Папка/Подпапка/Вторая.txt'), 'b');
-      expect(ws.config.schemaVersion, 2);
+      expect(ws.config.schemaVersion, 3);
 
       await File('${root.path}/Папка/дубль.txt').writeAsString('1');
       await File('${root.path}/Папка/ДУБЛЬ.txt').writeAsString('2');
@@ -762,4 +771,138 @@ void main() {
     final reloaded = await NotesWorkspace.load(root);
     expect(reloaded.orderedItems, ['A2', 'A2/Note.txt']);
   });
+
+  group('books', () {
+    test('adds, reads, updates progress, resets and removes book', () async {
+      final root = Directory('${tempDir.path}/books-basic');
+      final ws = await NotesWorkspace.createEmpty(root);
+      final source = File('${tempDir.path}/sample.fb2')
+        ..writeAsStringSync('<FictionBook/>');
+      final coverBytes = Uint8List.fromList([1, 2, 3, 4]);
+      final meta = await ws.addBook(
+        source: source,
+        ext: 'fb2',
+        format: 'fb2',
+        title: 'Тестовая книга',
+        author: 'Автор',
+        displayName: 'sample.fb2',
+        coverBytes: coverBytes,
+        coverExt: '.JPG',
+      );
+      expect(ws.books, hasLength(1));
+      expect(meta.title, 'Тестовая книга');
+      expect(meta.author, 'Автор');
+      expect(meta.ext, 'fb2');
+      expect(meta.coverExt, 'jpg');
+      expect(meta.progress.percent, 0);
+      expect(
+        File('${root.path}/Книги/${meta.id}.fb2').readAsStringSync(),
+        '<FictionBook/>',
+      );
+      final cover = await ws.coverFileFor(meta);
+      expect(cover!.readAsBytesSync(), coverBytes);
+
+      await ws.saveBookProgress(
+        meta.id,
+        const BookProgress(chapter: 2, block: 3, offset: 4, percent: 0.42),
+      );
+      expect(ws.book(meta.id)!.progress.chapter, 2);
+      expect(ws.book(meta.id)!.progress.percent, 0.42);
+
+      final reloaded = await NotesWorkspace.load(root);
+      expect(reloaded.book(meta.id)!.progress.percent, 0.42);
+      expect(await reloaded.readBookBytes(meta.id), source.readAsBytesSync());
+
+      await reloaded.resetBookProgress(meta.id);
+      expect(reloaded.book(meta.id)!.progress.percent, 0);
+      expect(reloaded.book(meta.id)!.progress.chapter, 0);
+
+      await reloaded.removeBook(meta.id);
+      expect(reloaded.books, isEmpty);
+      expect(File('${root.path}/Книги/${meta.id}.fb2').existsSync(), isFalse);
+      expect(cover.existsSync(), isFalse);
+      expect(reloaded.book(meta.id), isNull);
+    });
+
+    test('rejects unsupported book formats and missing books', () async {
+      final ws = await NotesWorkspace.createEmpty(
+        Directory('${tempDir.path}/books-errors'),
+      );
+      final source = File('${tempDir.path}/book.pdf')..writeAsStringSync('x');
+      await expectLater(
+        ws.addBook(
+          source: source,
+          ext: 'pdf',
+          format: 'pdf',
+          title: 'x',
+          author: '',
+        ),
+        throwsA(
+          isA<WorkspaceException>().having(
+            (e) => e.code,
+            'code',
+            WorkspaceErrorCode.invalidBookFormat,
+          ),
+        ),
+      );
+      await expectLater(
+        ws.readBookBytes('missing'),
+        throwsA(
+          isA<WorkspaceException>().having(
+            (e) => e.code,
+            'code',
+            WorkspaceErrorCode.bookNotFound,
+          ),
+        ),
+      );
+      await expectLater(
+        ws.saveBookProgress('missing', const BookProgress()),
+        throwsA(isA<WorkspaceException>()),
+      );
+    });
+  });
+
+  test(
+    'migrates legacy note folder named Книги without losing notes',
+    () async {
+      final root = Directory('${tempDir.path}/legacy-books-folder');
+      await root.create(recursive: true);
+      await File('${root.path}/README.md').writeAsString(defaultArchiveReadme);
+      await Directory('${root.path}/Книги').create(recursive: true);
+      await File('${root.path}/Книги/Заметка.txt').writeAsString('legacy note');
+      await Directory('${root.path}/Вложения').create(recursive: true);
+      File('${root.path}/Вложения/att-1.pdf').writeAsBytesSync([1, 2, 3]);
+      await File('${root.path}/config.json').writeAsString(
+        '{"schemaVersion":2,"order":["Книги/Заметка.txt"],"folders":["Книги"],"items":["Книги","Книги/Заметка.txt"],"attachments":{"att-1":{"note":"Книги/Заметка.txt","name":"doc.pdf","ext":"pdf","size":3,"sha256":"x"}}}',
+      );
+      final ws = await NotesWorkspace.load(root);
+      expect(ws.orderedNotes, ['Книги-заметки/Заметка.txt']);
+      expect(ws.orderedFolders, ['Книги-заметки']);
+      expect(ws.orderedItems, ['Книги-заметки', 'Книги-заметки/Заметка.txt']);
+      expect(ws.readNote('Книги-заметки/Заметка.txt'), 'legacy note');
+      expect(ws.attachment('att-1')!.note, 'Книги-заметки/Заметка.txt');
+      expect(Directory('${root.path}/Книги').existsSync(), isFalse);
+      expect(
+        File('${root.path}/Книги-заметки/Заметка.txt').readAsStringSync(),
+        'legacy note',
+      );
+      final savedConfig = File('${root.path}/config.json').readAsStringSync();
+      expect(savedConfig, contains('Книги-заметки/Заметка.txt'));
+      expect(savedConfig, isNot(contains('"Книги/Заметка.txt"')));
+
+      // The books directory can now be created without touching the migrated notes.
+      final bookSource = File('${tempDir.path}/new.fb2')
+        ..writeAsStringSync('<FictionBook/>');
+      await ws.addBook(
+        source: bookSource,
+        ext: 'fb2',
+        format: 'fb2',
+        title: 'Новая книга',
+        author: '',
+      );
+      final reloaded = await NotesWorkspace.load(root);
+      expect(reloaded.readNote('Книги-заметки/Заметка.txt'), 'legacy note');
+      expect(reloaded.books.single.title, 'Новая книга');
+    },
+  );
 }

@@ -27,6 +27,8 @@ class LocalSettings {
     this.lastBackupAt,
     this.showLineNumbers = false,
     this.alternateLineBackgrounds = false,
+    this.readerFontSize = 18,
+    this.readerTheme = 'day',
   });
 
   bool initialized;
@@ -43,6 +45,8 @@ class LocalSettings {
   DateTime? lastBackupAt;
   bool showLineNumbers;
   bool alternateLineBackgrounds;
+  double readerFontSize;
+  String readerTheme;
 
   Map<String, dynamic> toJson() => {
     'schemaVersion': 1,
@@ -60,6 +64,8 @@ class LocalSettings {
     'lastBackupAt': lastBackupAt?.toUtc().toIso8601String(),
     'showLineNumbers': showLineNumbers,
     'alternateLineBackgrounds': alternateLineBackgrounds,
+    'readerFontSize': readerFontSize,
+    'readerTheme': readerTheme,
   };
 
   static LocalSettings fromJson(Object? raw) {
@@ -88,6 +94,11 @@ class LocalSettings {
       return value is int ? value : defaultValue;
     }
 
+    double doubleField(String key, double defaultValue) {
+      final value = map[key];
+      return value is num ? value.toDouble() : defaultValue;
+    }
+
     DateTime? dateField(String key) {
       final value = map[key];
       return value is String ? DateTime.tryParse(value)?.toUtc() : null;
@@ -108,6 +119,15 @@ class LocalSettings {
       lastBackupAt: dateField('lastBackupAt'),
       showLineNumbers: boolField('showLineNumbers', false),
       alternateLineBackgrounds: boolField('alternateLineBackgrounds', false),
+      readerFontSize: doubleField('readerFontSize', 18).clamp(12, 36),
+      readerTheme:
+          const {
+            'day',
+            'sepia',
+            'night',
+          }.contains(stringField('readerTheme', 'day'))
+          ? stringField('readerTheme', 'day')
+          : 'day',
     );
   }
 }

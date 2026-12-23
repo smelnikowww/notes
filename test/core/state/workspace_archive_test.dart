@@ -6,6 +6,7 @@ import 'package:notes/core/archive/archive_layout.dart';
 import 'package:notes/core/archive/archive_service.dart';
 import 'package:notes/core/archive/seven_zip_locator.dart';
 import 'package:notes/core/archive/seven_zip.dart';
+import 'package:notes/core/state/book_meta.dart';
 import 'package:notes/core/state/default_readme.dart';
 import 'package:notes/core/state/workspace.dart';
 
@@ -52,6 +53,22 @@ void main() {
       displayName: 'фото.jpg',
     );
 
+    final bookSource = File('${tempDir.path}/book.fb2')
+      ..writeAsStringSync('<FictionBook/>');
+    final book = await workspace.addBook(
+      source: bookSource,
+      ext: 'fb2',
+      format: 'fb2',
+      title: 'Книга в архиве',
+      author: 'Автор',
+      displayName: 'book.fb2',
+      coverBytes: attFile.readAsBytesSync(),
+      coverExt: 'jpg',
+    );
+    await workspace.saveBookProgress(
+      book.id,
+      const BookProgress(chapter: 1, block: 2, offset: 3, percent: 0.5),
+    );
     await workspace.reorderItems([
       'Работа',
       'Первая.txt',
@@ -149,6 +166,21 @@ void main() {
       destinationDir: Directory('${tempDir.path}/out'),
     );
     expect(copy.readAsBytesSync(), attFile.readAsBytesSync());
+    final extractedBook = extracted.book(book.id)!;
+    expect(extractedBook.title, 'Книга в архиве');
+    expect(extractedBook.author, 'Автор');
+    expect(extractedBook.progress.chapter, 1);
+    expect(extractedBook.progress.percent, 0.5);
+    expect(
+      await extracted.readBookBytes(book.id),
+      bookSource.readAsBytesSync(),
+    );
+    final cover = await extracted.coverFileFor(extractedBook);
+    expect(cover!.readAsBytesSync(), attFile.readAsBytesSync());
+    expect(
+      createdListing.entries.map((entry) => entry.path),
+      contains('${ArchiveLayout.notesRootDirName}/Книги/${book.id}.fb2'),
+    );
   });
 
   test(

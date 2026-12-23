@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import '../core/app/notes_service.dart';
 import '../core/archive/archive_tool_service.dart';
 import '../core/archive/archive_errors.dart';
+import '../core/books/book_models.dart';
+import '../core/books/book_parser.dart';
+import '../core/state/book_meta.dart';
 import '../core/editor/draft_store.dart';
 import '../core/security/pin_service.dart';
 import '../core/security/secret_vault.dart';
@@ -255,6 +258,50 @@ class AppController extends ChangeNotifier {
   }
 
   // --- Workspace mutations -------------------------------------------------
+
+  List<BookMeta> get books => workspace.books;
+
+  Future<BookMeta> importBook(File source) async {
+    final fileName = source.path.split(Platform.pathSeparator).last;
+    if (!BookParser.isSupportedName(fileName)) {
+      throw const BookParseException(
+        'Поддерживаются книги FB2, FB2.ZIP и EPUB.',
+      );
+    }
+    final bytes = await source.readAsBytes();
+    final parsed = BookParser.parse(bytes, fileName: fileName);
+    final meta = await workspace.addBook(
+      source: source,
+      ext: parsed.ext,
+      format: parsed.format,
+      title: parsed.title,
+      author: parsed.author,
+      displayName: fileName,
+      coverBytes: parsed.coverBytes,
+      coverExt: parsed.coverExt,
+    );
+    await service.markLocalDirty();
+    notifyListeners();
+    return meta;
+  }
+
+  Future<void> removeBook(String id) async {
+    await workspace.removeBook(id);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
+
+  Future<void> saveBookProgress(String id, BookProgress progress) async {
+    await workspace.saveBookProgress(id, progress);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
+
+  Future<void> resetBookProgress(String id) async {
+    await workspace.resetBookProgress(id);
+    await service.markLocalDirty();
+    notifyListeners();
+  }
 
   Future<void> createNote(
     String title, {
@@ -716,6 +763,19 @@ class AppController extends ChangeNotifier {
       case GitErrorCode.commandFailed:
         return 'Ошибка Git: ${error.message}';
     }
+  }
+
+  Future<void> setReaderFontSize(double value) async {
+    settings.readerFontSize = value.clamp(12, 36).toDouble();
+    await service.settingsStore.save();
+    notifyListeners();
+  }
+
+  Future<void> setReaderTheme(String value) async {
+    if (!const {'day', 'sepia', 'night'}.contains(value)) return;
+    settings.readerTheme = value;
+    await service.settingsStore.save();
+    notifyListeners();
   }
 
   Future<void> setShowLineNumbers(bool value) async {

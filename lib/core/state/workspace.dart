@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -10,6 +11,7 @@ import '../archive/archive_service.dart';
 import '../archive/archive_errors.dart';
 import 'atomic_file.dart';
 import 'attachment_names.dart';
+import 'book_meta.dart';
 import 'config.dart';
 import 'default_readme.dart';
 import 'note_name.dart';
@@ -27,6 +29,8 @@ enum WorkspaceErrorCode {
   attachmentNotFound,
   attachmentExists,
   attachmentSourceNotFound,
+  bookNotFound,
+  invalidBookFormat,
   invalidConfig,
   ioFailure,
 }
@@ -65,6 +69,8 @@ class NotesWorkspace {
   File get _configFile => File('${root.path}/${ArchiveLayout.configFileName}');
   Directory get _attachmentsDir =>
       Directory('${root.path}/${ArchiveLayout.attachmentsDirName}');
+  Directory get _booksDir =>
+      Directory('${root.path}/${ArchiveLayout.booksDirName}');
 
   static Future<NotesWorkspace> createEmpty(
     Directory root, {
@@ -130,7 +136,7 @@ class NotesWorkspace {
     }
 
     const readme = defaultArchiveReadme;
-    final NotesConfig config;
+    var config = NotesConfig.empty();
     try {
       config = NotesConfig.parse(await configFile.readAsString());
     } on ConfigException catch (error) {
@@ -139,6 +145,71 @@ class NotesWorkspace {
         error.message,
         cause: error,
       );
+    }
+
+    // Legacy note folders named `Книги` are migrated to a free name so the
+    // reserved top-level books directory can be used safely.
+    final possibleBooksDir = Directory(
+      '${root.path}${Platform.pathSeparator}${ArchiveLayout.booksDirName}',
+    );
+    if (await possibleBooksDir.exists()) {
+      bool hasLegacyNoteContent(Directory dir) {
+        for (final entity in dir.listSync(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (entity is Directory) return true;
+          if (entity is File) {
+            final name = entity.path
+                .split(Platform.pathSeparator)
+                .last
+                .toLowerCase();
+            if (name.endsWith(NoteName.extension)) return true;
+          }
+        }
+        return false;
+      }
+
+      if (hasLegacyNoteContent(possibleBooksDir)) {
+        if (config.books.isNotEmpty) {
+          throw const WorkspaceException(
+            WorkspaceErrorCode.invalidConfig,
+            'Папка Книги содержит и заметки, и книги. Переименуйте папку заметок вручную.',
+          );
+        }
+        var migratedName = 'Книги-заметки';
+        var counter = 2;
+        while (await Directory(
+          '${root.path}${Platform.pathSeparator}$migratedName',
+        ).exists()) {
+          migratedName = 'Книги-заметки (${counter++})';
+        }
+        await possibleBooksDir.rename(
+          '${root.path}${Platform.pathSeparator}$migratedName',
+        );
+        String replaceBooksPrefix(String value) {
+          final lower = value.toLowerCase();
+          if (lower == 'книги') return migratedName;
+          if (lower.startsWith('книги/')) {
+            return '$migratedName${value.substring('книги'.length)}';
+          }
+          return value;
+        }
+
+        final migratedAttachments = <String, AttachmentMeta>{
+          for (final entry in config.attachments.entries)
+            entry.key: entry.value.copyWith(
+              note: replaceBooksPrefix(entry.value.note),
+            ),
+        };
+        config = config.copyWith(
+          order: config.order.map(replaceBooksPrefix).toList(),
+          folders: config.folders.map(replaceBooksPrefix).toList(),
+          items: config.items.map(replaceBooksPrefix).toList(),
+          attachments: migratedAttachments,
+        );
+        await AtomicFile.writeString(configFile, config.toPrettyJson());
+      }
     }
 
     // Discover notes and folders recursively and reject duplicates / invalid names.
@@ -157,8 +228,10 @@ class NotesWorkspace {
         final name = entity.path.split(Platform.pathSeparator).last;
         if (entity is Directory) {
           if (relFolder.isEmpty &&
-              name.toLowerCase() ==
-                  ArchiveLayout.attachmentsDirName.toLowerCase()) {
+              (name.toLowerCase() ==
+                      ArchiveLayout.attachmentsDirName.toLowerCase() ||
+                  name.toLowerCase() ==
+                      ArchiveLayout.booksDirName.toLowerCase())) {
             continue;
           }
           final folderPath = NotePath.join(relFolder, name);
@@ -884,6 +957,169 @@ class NotesWorkspace {
       return byName.first;
     }
     return null;
+  }
+
+  List<BookMeta> get books => List.unmodifiable(_config.books.values);
+  List<BookMeta> get orderedBooks => books;
+
+  BookMeta? book(String id) => _config.books[id];
+
+  Future<File> bookFileFor(BookMeta meta) async {
+    return File('${_booksDir.path}/${meta.id}.${meta.ext}');
+  }
+
+  Future<File?> coverFileFor(BookMeta meta) async {
+    final ext = meta.coverExt;
+    if (ext == null || ext.isEmpty) {
+      return null;
+    }
+    return File('${_booksDir.path}/${meta.id}.cover.$ext');
+  }
+
+  Future<Uint8List> readBookBytes(String id) async {
+    final meta = _config.books[id];
+    if (meta == null) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.bookNotFound,
+        'Книга не найдена: $id',
+      );
+    }
+    final file = await bookFileFor(meta);
+    if (!await file.exists()) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.bookNotFound,
+        'Файл книги отсутствует: $id',
+      );
+    }
+    return file.readAsBytes();
+  }
+
+  Future<BookMeta> addBook({
+    required File source,
+    required String ext,
+    required String format,
+    required String title,
+    required String author,
+    String? displayName,
+    Uint8List? coverBytes,
+    String? coverExt,
+  }) async {
+    final normalizedExt = ext.trim().toLowerCase();
+    if (!BookMeta.allowedExts.contains(normalizedExt) ||
+        !BookMeta.allowedFormats.contains(format)) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.invalidBookFormat,
+        'Неподдерживаемый формат книги: $ext',
+      );
+    }
+    if (!await source.exists()) {
+      throw const WorkspaceException(
+        WorkspaceErrorCode.ioFailure,
+        'Файл книги не найден.',
+      );
+    }
+    final rawName = displayName ?? AttachmentNames.baseName(source.path);
+    final safeName = AttachmentNames.sanitizeDisplayName(
+      rawName,
+      fallback: 'book.$normalizedExt',
+    );
+    final size = await source.length();
+    final digest = await sha256.bind(source.openRead()).first;
+    var id = _generateUuidV4();
+    while (_config.books.containsKey(id)) {
+      id = _generateUuidV4();
+    }
+    String? normalizedCoverExt;
+    if (coverBytes != null && coverBytes.isNotEmpty) {
+      final rawCover = (coverExt ?? 'jpg').toLowerCase().replaceAll(
+        RegExp(r'[^a-z0-9]'),
+        '',
+      );
+      normalizedCoverExt = rawCover.isEmpty ? 'jpg' : rawCover;
+    }
+    final now = DateTime.now().toUtc();
+    final meta = BookMeta(
+      id: id,
+      name: safeName,
+      ext: normalizedExt,
+      format: format,
+      title: title.trim().isEmpty ? safeName : title.trim(),
+      author: author.trim(),
+      size: size,
+      sha256: digest.toString(),
+      coverExt: normalizedCoverExt,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await _booksDir.create(recursive: true);
+    final destination = await bookFileFor(meta);
+    await AtomicFile.copy(source, destination);
+    if (normalizedCoverExt != null) {
+      final coverFile = File(
+        '${_booksDir.path}/${meta.id}.cover.$normalizedCoverExt',
+      );
+      await AtomicFile.writeBytes(coverFile, coverBytes!);
+    }
+    final updated = Map<String, BookMeta>.from(_config.books)..[id] = meta;
+    _config = _config.copyWith(books: updated);
+    await _persistConfig();
+    return meta;
+  }
+
+  Future<void> saveBookProgress(String id, BookProgress progress) async {
+    final meta = _config.books[id];
+    if (meta == null) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.bookNotFound,
+        'Книга не найдена: $id',
+      );
+    }
+    final now = DateTime.now().toUtc();
+    final updated = Map<String, BookMeta>.from(_config.books)
+      ..[id] = meta.copyWith(
+        progress: progress.copyWith(updatedAt: progress.updatedAt ?? now),
+        updatedAt: now,
+      );
+    _config = _config.copyWith(books: updated);
+    await _persistConfig();
+  }
+
+  Future<void> resetBookProgress(String id) async {
+    final meta = _config.books[id];
+    if (meta == null) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.bookNotFound,
+        'Книга не найдена: $id',
+      );
+    }
+    final updated = Map<String, BookMeta>.from(_config.books)
+      ..[id] = meta.copyWith(
+        progress: const BookProgress(),
+        updatedAt: DateTime.now().toUtc(),
+      );
+    _config = _config.copyWith(books: updated);
+    await _persistConfig();
+  }
+
+  Future<void> removeBook(String id) async {
+    final meta = _config.books[id];
+    if (meta == null) {
+      throw WorkspaceException(
+        WorkspaceErrorCode.bookNotFound,
+        'Книга не найдена: $id',
+      );
+    }
+    final file = await bookFileFor(meta);
+    if (await file.exists()) {
+      await file.delete();
+    }
+    final cover = await coverFileFor(meta);
+    if (cover != null && await cover.exists()) {
+      await cover.delete();
+    }
+    final updated = Map<String, BookMeta>.from(_config.books)..remove(id);
+    _config = _config.copyWith(books: updated);
+    await _persistConfig();
   }
 
   List<AttachmentMeta> attachmentsForNote(String note) {

@@ -19,6 +19,8 @@ void main() {
     expect(store.settings.localDirty, isFalse);
     expect(store.settings.showLineNumbers, isFalse);
     expect(store.settings.alternateLineBackgrounds, isFalse);
+    expect(store.settings.readerFontSize, 18);
+    expect(store.settings.readerTheme, 'day');
 
     store.settings
       ..initialized = true
@@ -31,7 +33,9 @@ void main() {
       ..localDirty = true
       ..lastSyncAt = DateTime.utc(2026, 12, 18, 11)
       ..showLineNumbers = true
-      ..alternateLineBackgrounds = true;
+      ..alternateLineBackgrounds = true
+      ..readerFontSize = 24
+      ..readerTheme = 'night';
     await store.save();
 
     final reopened = await LocalSettingsStore.open(tempDir);
@@ -43,6 +47,8 @@ void main() {
     expect(reopened.settings.localDirty, isTrue);
     expect(reopened.settings.showLineNumbers, isTrue);
     expect(reopened.settings.alternateLineBackgrounds, isTrue);
+    expect(reopened.settings.readerFontSize, 24);
+    expect(reopened.settings.readerTheme, 'night');
   });
 
   test('rejects corrupted settings', () async {

@@ -12,6 +12,7 @@ class ArchiveLayout {
   static const String readmeFileName = 'README.md';
   static const String notesExtension = '.txt';
   static const String attachmentsDirName = 'Вложения';
+  static const String booksDirName = 'Книги';
   static const String attachmentExtensionSeparator = '.';
 
   static const Set<String> reservedNames = {configFileName, readmeFileName};

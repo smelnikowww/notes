@@ -11,6 +11,7 @@ import 'editor_screen.dart';
 import 'backup_helper.dart';
 import 'file_actions.dart';
 import 'archive_tool_screen.dart';
+import 'books_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -644,6 +645,17 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openBooks() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BooksScreen(
+          controller: controller,
+          fileActions: widget.fileActions,
+        ),
+      ),
+    );
+  }
+
   void _openSettings() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -821,6 +833,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       controller.checkRemote();
                     case 'archives':
                       _openArchiveTool();
+                    case 'books':
+                      _openBooks();
                     case 'settings':
                       _openSettings();
                     case 'new-folder':
@@ -839,6 +853,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Text('Проверить облако'),
                   ),
                   PopupMenuItem(value: 'archives', child: Text('7z-архивы')),
+                  PopupMenuItem(value: 'books', child: Text('Книги')),
                   PopupMenuItem(value: 'settings', child: Text('Настройки')),
                   PopupMenuItem(
                     value: 'new-folder',

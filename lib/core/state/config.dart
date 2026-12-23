@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'book_meta.dart';
 import 'note_path.dart';
 
 class ConfigException implements Exception {
@@ -115,10 +116,11 @@ class NotesConfig {
     required this.attachments,
     this.folders = const [],
     this.items = const [],
+    this.books = const {},
     this.extra = const {},
   });
 
-  static const int currentSchemaVersion = 2;
+  static const int currentSchemaVersion = 3;
 
   final int schemaVersion;
   final List<String> order;
@@ -127,6 +129,7 @@ class NotesConfig {
 
   /// Unified order of notes and folders at all levels (mixed paths).
   final List<String> items;
+  final Map<String, BookMeta> books;
   final Map<String, dynamic> extra;
 
   static NotesConfig empty() => NotesConfig(
@@ -134,6 +137,7 @@ class NotesConfig {
     attachments: {},
     folders: const [],
     items: const [],
+    books: const {},
   );
 
   static NotesConfig parse(String text) {
@@ -177,7 +181,7 @@ class NotesConfig {
           'Элементы "order" должны быть непустыми строками.',
         );
       }
-      final pathError = NotePath.validateNotePath(item);
+      final pathError = NotePath.validateNotePath(item, allowBooksFolder: true);
       if (pathError != null) {
         throw ConfigException(
           'Недопустимый путь в "order": $item ($pathError)',
@@ -205,7 +209,10 @@ class NotesConfig {
             'Элементы "folders" должны быть непустыми строками.',
           );
         }
-        final pathError = NotePath.validateFolderPath(item);
+        final pathError = NotePath.validateFolderPath(
+          item,
+          allowBooksFolder: true,
+        );
         if (pathError != null) {
           throw ConfigException(
             'Недопустимый путь папки в "folders": $item ($pathError)',
@@ -250,8 +257,14 @@ class NotesConfig {
             'Элементы "items" должны быть непустыми строками.',
           );
         }
-        final noteError = NotePath.validateNotePath(item);
-        final folderError = NotePath.validateFolderPath(item);
+        final noteError = NotePath.validateNotePath(
+          item,
+          allowBooksFolder: true,
+        );
+        final folderError = NotePath.validateFolderPath(
+          item,
+          allowBooksFolder: true,
+        );
         if (noteError != null && folderError != null) {
           throw ConfigException('Недопустимый путь в "items": $item');
         }
@@ -274,7 +287,37 @@ class NotesConfig {
       }
     }
 
-    const known = {'schemaVersion', 'order', 'attachments', 'folders', 'items'};
+    final books = <String, BookMeta>{};
+    final rawBooks = map['books'];
+    if (rawBooks != null) {
+      if (rawBooks is! Map) {
+        throw const ConfigException(
+          'Поле "books" в config.json должно быть объектом.',
+        );
+      }
+      for (final entry in rawBooks.entries) {
+        final id = entry.key;
+        if (id is! String || id.isEmpty) {
+          throw const ConfigException(
+            'Ключи книг должны быть непустыми строками.',
+          );
+        }
+        try {
+          books[id] = BookMeta.fromJson(id, entry.value);
+        } on BookConfigException catch (error) {
+          throw ConfigException(error.message);
+        }
+      }
+    }
+
+    const known = {
+      'schemaVersion',
+      'order',
+      'attachments',
+      'folders',
+      'items',
+      'books',
+    };
     final extra = <String, dynamic>{
       for (final entry in map.entries)
         if (!known.contains(entry.key)) entry.key: entry.value,
@@ -285,6 +328,7 @@ class NotesConfig {
       attachments: attachments,
       folders: folders,
       items: items,
+      books: books,
       extra: extra,
     );
   }
@@ -295,6 +339,9 @@ class NotesConfig {
       'order': order,
       'folders': folders,
       'items': items,
+      'books': {
+        for (final entry in books.entries) entry.key: entry.value.toJson(),
+      },
       'attachments': {
         for (final entry in attachments.entries)
           entry.key: entry.value.toJson(),
@@ -312,6 +359,7 @@ class NotesConfig {
     Map<String, AttachmentMeta>? attachments,
     List<String>? folders,
     List<String>? items,
+    Map<String, BookMeta>? books,
   }) {
     return NotesConfig(
       schemaVersion: schemaVersion,
@@ -319,6 +367,7 @@ class NotesConfig {
       attachments: Map.unmodifiable(attachments ?? this.attachments),
       folders: List.unmodifiable(folders ?? this.folders),
       items: List.unmodifiable(items ?? this.items),
+      books: Map.unmodifiable(books ?? this.books),
       extra: extra,
     );
   }

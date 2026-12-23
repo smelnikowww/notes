@@ -13,6 +13,7 @@ class NotePath {
 
   static const Set<String> _reservedTopLevelFolders = {
     'вложения',
+    'книги',
     'config.json',
     'readme.md',
   };
@@ -59,7 +60,14 @@ class NotePath {
   }
 
   /// Returns null when [path] is a valid folder path; empty means root.
-  static String? validateFolderPath(String path) {
+  ///
+  /// [allowBooksFolder] is used only while reading legacy archives that may
+  /// still contain a user note folder named `Книги`; all mutations keep it
+  /// reserved.
+  static String? validateFolderPath(
+    String path, {
+    bool allowBooksFolder = false,
+  }) {
     if (path.isEmpty) {
       return null;
     }
@@ -85,7 +93,9 @@ class NotePath {
       if (error != null) {
         return error;
       }
-      if (i == 0 && isReservedTopLevelFolder(part)) {
+      if (i == 0 &&
+          isReservedTopLevelFolder(part) &&
+          !(allowBooksFolder && part.toLowerCase() == 'книги')) {
         return 'Имя папки «$part» зарезервировано на первом уровне.';
       }
     }
@@ -93,7 +103,10 @@ class NotePath {
   }
 
   /// Returns null when [path] is a valid relative note path (`*.txt`).
-  static String? validateNotePath(String path) {
+  static String? validateNotePath(
+    String path, {
+    bool allowBooksFolder = false,
+  }) {
     if (path.isEmpty) {
       return 'Имя заметки не может быть пустым.';
     }
@@ -123,7 +136,9 @@ class NotePath {
         if (error != null) {
           return error;
         }
-        if (i == 0 && isReservedTopLevelFolder(part)) {
+        if (i == 0 &&
+            isReservedTopLevelFolder(part) &&
+            !(allowBooksFolder && part.toLowerCase() == 'книги')) {
           return 'Папка «$part» зарезервирована на первом уровне.';
         }
       } else {
